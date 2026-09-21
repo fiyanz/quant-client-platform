@@ -2,6 +2,12 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 
+interface LoginResponse {
+  access_token?: string;
+  token?: string;
+  token_type?: string;
+}
+
 export function Login() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -12,13 +18,19 @@ export function Login() {
     e.preventDefault();
     setError('');
     try {
-      const response = await api.post<{ token: string }>('/admin/auth/login', { username, password });
-      localStorage.setItem('token', response.token);
-      navigate('/');
+      const response = await api.post<LoginResponse>('/admin/auth/login', { username, password });
+      const token = response.access_token || response.token;
+      if (token) {
+        localStorage.setItem('token', token);
+        navigate('/');
+      } else {
+        setError('Token autentikasi tidak ditemukan dari server');
+      }
     } catch (err: any) {
       setError(err.message || 'Login failed');
     }
   };
+
 
   return (
     <div className="flex h-screen items-center justify-center bg-slate-800 text-white font-inter">

@@ -17,7 +17,7 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     ...(options.headers as Record<string, string>),
   };
 
-  if (token) {
+  if (token && token !== 'undefined' && token !== 'null' && token.trim() !== '') {
     headers['Authorization'] = `Bearer ${token}`;
   }
 
@@ -28,14 +28,18 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
 
   if (response.status === 401) {
     localStorage.removeItem('token');
-    window.location.href = '/login';
-    throw new ApiError('Unauthorized', 401);
+    const errorData = await response.json().catch(() => null);
+    if (window.location.pathname !== '/login') {
+      window.location.href = '/login';
+    }
+    throw new ApiError(errorData?.detail || errorData?.message || 'Unauthorized', 401);
   }
 
   if (!response.ok) {
     const errorData = await response.json().catch(() => null);
-    throw new ApiError(errorData?.message || response.statusText, response.status);
+    throw new ApiError(errorData?.detail || errorData?.message || response.statusText, response.status);
   }
+
 
   // Handle empty responses
   if (response.status === 204) {

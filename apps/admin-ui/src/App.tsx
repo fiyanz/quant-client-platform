@@ -11,9 +11,13 @@ import { Settings } from './pages/Settings';
 
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   const token = localStorage.getItem('token');
-  if (!token) return <Navigate to="/login" replace />;
+  if (!token || token === 'undefined' || token === 'null' || token.trim() === '') {
+    localStorage.removeItem('token');
+    return <Navigate to="/login" replace />;
+  }
   return <>{children}</>;
 };
+
 
 function App() {
   return (
