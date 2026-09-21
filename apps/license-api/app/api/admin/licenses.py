@@ -13,6 +13,7 @@ from app.schemas.license import (
     LicenseResponse,
     LicenseUpdate,
 )
+from app.services.admin_service import create_audit_log
 from app.services.license_service import calculate_expiry
 
 router = APIRouter()
@@ -40,6 +41,13 @@ async def create_license(req: LicenseCreate, db: AsyncSession = Depends(get_db),
     db.add(lic)
     await db.commit()
     await db.refresh(lic)
+    await create_audit_log(
+        db,
+        admin_id=current_user.id,
+        action="CREATE_LICENSE",
+        target=f"License:{lic.id}",
+        details=f"Issued key {lic.key} to Account #{lic.account_id} for {lic.duration_value} {lic.duration_type}"
+    )
     return lic
 
 @router.get("/{id}", response_model=LicenseResponse)
@@ -59,6 +67,13 @@ async def patch_license(id: int, req: LicenseUpdate, db: AsyncSession = Depends(
     lic.updated_at = datetime.utcnow()
     await db.commit()
     await db.refresh(lic)
+    await create_audit_log(
+        db,
+        admin_id=current_user.id,
+        action="UPDATE_LICENSE_STATUS",
+        target=f"License:{lic.id}",
+        details=f"Updated status of key {lic.key} to {lic.status}"
+    )
     return lic
 
 @router.post("/{id}/renew", response_model=LicenseResponse)
@@ -75,9 +90,15 @@ async def renew_license(id: int, req: LicenseRenew, db: AsyncSession = Depends(g
     lic.status = "active"
     lic.updated_at = now
 
-    
     await db.commit()
     await db.refresh(lic)
+    await create_audit_log(
+        db,
+        admin_id=current_user.id,
+        action="RENEW_LICENSE",
+        target=f"License:{lic.id}",
+        details=f"Renewed key {lic.key} for +{req.duration_value} {req.duration_type}"
+    )
     return lic
 
 @router.delete("/{id}")
@@ -85,6 +106,14 @@ async def delete_license(id: int, db: AsyncSession = Depends(get_db), current_us
     lic = await db.get(License, id)
     if not lic:
         raise HTTPException(status_code=404, detail="License not found")
+    key = lic.key
     await db.delete(lic)
     await db.commit()
+    await create_audit_log(
+        db,
+        admin_id=current_user.id,
+        action="DELETE_LICENSE",
+        target=f"License:{id}",
+        details=f"Deleted license key {key}"
+    )
     return {"status": "success", "message": f"License {id} deleted"}

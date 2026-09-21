@@ -1,10 +1,10 @@
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_admin, get_db
-from app.models.models import AdminUser, ValidationLog
+from app.models.models import Account, AdminUser, Client, ValidationLog
 
 router = APIRouter()
 
@@ -17,7 +17,17 @@ async def get_logs(
     page: int = Query(1, ge=1, description="Page number"),
     size: int = Query(20, ge=1, le=100, description="Page size")
 ):
-    query = select(ValidationLog)
+    query = (
+        select(ValidationLog, Client.name.label("client_name"))
+        .outerjoin(
+            Account,
+            and_(
+                ValidationLog.account_number == Account.account_number,
+                ValidationLog.broker_server == Account.broker_server
+            )
+        )
+        .outerjoin(Client, Account.client_id == Client.id)
+    )
     count_query = select(func.count(ValidationLog.id))
 
     if account:
@@ -32,7 +42,7 @@ async def get_logs(
 
     query = query.order_by(ValidationLog.id.desc()).offset((page - 1) * size).limit(size)
     items_result = await db.execute(query)
-    items = items_result.scalars().all()
+    rows = items_result.all()
 
     return {
         "items": [
@@ -42,11 +52,12 @@ async def get_logs(
                 "account_number": log.account_number,
                 "broker_server": log.broker_server,
                 "client_ip": log.client_ip,
+                "client_name": client_name,
                 "ea_version": log.ea_version,
                 "result": log.result,
                 "rejection_reason": log.rejection_reason,
             }
-            for log in items
+            for log, client_name in rows
         ],
         "total": total,
         "page": page,

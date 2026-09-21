@@ -62,3 +62,48 @@ async def test_admin_full_workflow(client: AsyncClient):
     logs_resp = await client.get("/admin/logs", headers=headers)
     assert logs_resp.status_code == 200
     assert "items" in logs_resp.json()
+
+    # 9. System Status endpoint
+    status_resp = await client.get("/admin/dashboard/system-status", headers=headers)
+    assert status_resp.status_code == 200
+    assert status_resp.json()["api"]["status"] == "online"
+    assert status_resp.json()["database"]["status"] == "healthy"
+
+    # 10. Action Needed endpoint
+    action_resp = await client.get("/admin/dashboard/action-needed", headers=headers)
+    assert action_resp.status_code == 200
+    assert "total_actions" in action_resp.json()
+
+    # 11. Trend endpoint
+    trend_resp = await client.get("/admin/dashboard/trend?range=24h", headers=headers)
+    assert trend_resp.status_code == 200
+    assert len(trend_resp.json()["points"]) == 24
+
+    # 12. Releases Summary endpoint
+    rel_summary_resp = await client.get("/admin/dashboard/releases-summary", headers=headers)
+    assert rel_summary_resp.status_code == 200
+    assert "total_releases" in rel_summary_resp.json()
+
+    # 13. Onboard Client endpoint
+    onboard_resp = await client.post("/admin/clients/onboard", json={
+        "name": "Jane Doe",
+        "contact": "jane@example.com",
+        "account_number": "87654321",
+        "broker_server": "ValburyAsia-Demo",
+        "account_type": "demo",
+        "issue_license": True,
+        "duration_type": "monthly",
+        "duration_value": 1
+    }, headers=headers)
+    assert onboard_resp.status_code == 200
+    assert onboard_resp.json()["license"] is not None
+
+    # 14. Settings endpoint
+    settings_resp = await client.get("/admin/settings", headers=headers)
+    assert settings_resp.status_code == 200
+    assert settings_resp.json()["grace_period_hours"] >= 0
+
+    # 15. Audit Logs endpoint
+    audit_resp = await client.get("/admin/audit-logs", headers=headers)
+    assert audit_resp.status_code == 200
+    assert len(audit_resp.json()["items"]) >= 1

@@ -31,4 +31,12 @@ async def login(req: AdminLogin, db: AsyncSession = Depends(get_db)):
     if not user or not verify_password(req.password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
     token = create_admin_token(user.username)
+    from app.services.admin_service import create_audit_log
+    await create_audit_log(
+        db,
+        admin_id=user.id,
+        action="ADMIN_LOGIN",
+        target=f"Admin:{user.id}",
+        details=f"Admin '{user.username}' signed in"
+    )
     return {"access_token": token, "token_type": "bearer"}

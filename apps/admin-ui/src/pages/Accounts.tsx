@@ -5,9 +5,15 @@ export function Accounts() {
   const [accounts, setAccounts] = useState<any[]>([]);
   const [clients, setClients] = useState<any[]>([]);
   const [showModal, setShowModal] = useState(false);
-  const [formData, setFormData] = useState({ account_number: '', broker_server: '', account_type: 'real', client_id: '' });
+  const [formData, setFormData] = useState({
+    account_number: '',
+    broker_server: '',
+    account_type: 'real',
+    client_id: '',
+  });
   const [filterClient, setFilterClient] = useState('');
   const [filterVerified, setFilterVerified] = useState('all');
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     fetchAccounts();
@@ -16,16 +22,21 @@ export function Accounts() {
 
   const fetchAccounts = async () => {
     try {
+      setLoading(true);
       let url = '/admin/accounts';
       const params = new URLSearchParams();
       if (filterClient) params.append('client_id', filterClient);
-      if (filterVerified !== 'all') params.append('ib_verified', filterVerified === 'true' ? 'true' : 'false');
+      if (filterVerified !== 'all') {
+        params.append('ib_verified', filterVerified === 'true' ? 'true' : 'false');
+      }
       if (params.toString()) url += `?${params.toString()}`;
-      
+
       const data = await api.get<any[]>(url);
       setAccounts(data || []);
     } catch (err) {
       console.error(err);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -42,9 +53,11 @@ export function Accounts() {
     e.preventDefault();
     try {
       await api.post('/admin/accounts', {
-        ...formData,
-        account_number: parseInt(formData.account_number, 10),
-        client_id: parseInt(formData.client_id, 10)
+        account_number: formData.account_number.toString(),
+        broker_server: formData.broker_server,
+        account_type: formData.account_type,
+        client_id: parseInt(formData.client_id, 10),
+        ib_verified: false,
       });
       setShowModal(false);
       setFormData({ account_number: '', broker_server: '', account_type: 'real', client_id: '' });
@@ -56,110 +69,245 @@ export function Accounts() {
 
   const toggleVerified = async (id: number, currentStatus: boolean) => {
     try {
-      await api.put(`/admin/accounts/${id}/verify`, { ib_verified: !currentStatus });
+      await api.put(`/admin/accounts/${id}`, { ib_verified: !currentStatus });
       fetchAccounts();
     } catch (err) {
       console.error(err);
     }
   };
 
+  const handleDelete = async (id: number) => {
+    if (confirm('Are you sure you want to delete this account?')) {
+      try {
+        await api.delete(`/admin/accounts/${id}`);
+        fetchAccounts();
+      } catch (err) {
+        console.error(err);
+      }
+    }
+  };
+
   return (
-    <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <h1 className="text-2xl font-bold">Accounts</h1>
-        <button onClick={() => setShowModal(true)} className="bg-blue-500 hover:bg-blue-600 px-4 py-2 text-white font-medium rounded-none">Add Account</button>
+    <div className="space-y-6 max-w-7xl mx-auto">
+      {/* Page Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-neutral-200">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight text-neutral-900">Trading Accounts</h1>
+          <p className="text-xs text-neutral-500 mt-0.5">
+            MetaTrader 4 accounts bounded to clients and Introducing Broker network
+          </p>
+        </div>
+        <button
+          onClick={() => setShowModal(true)}
+          className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-medium rounded-lg transition-colors inline-flex items-center gap-2"
+        >
+          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          Register Account
+        </button>
       </div>
 
-      <div className="flex space-x-4 bg-slate-700 p-4 border border-slate-600 rounded-none">
-        <div>
-          <label className="block text-xs font-medium text-slate-400 mb-1">Filter by Client</label>
-          <select 
-            className="px-3 py-1.5 bg-slate-800 border border-slate-600 rounded-none text-sm focus:outline-none focus:border-blue-500"
-            value={filterClient} onChange={e => setFilterClient(e.target.value)}
+      {/* Filter Toolbar */}
+      <div className="bg-white border border-neutral-200 rounded-xl p-4 flex flex-wrap items-center gap-4 text-xs">
+        <div className="flex items-center gap-2">
+          <span className="font-semibold text-neutral-700">Filter Client:</span>
+          <select
+            value={filterClient}
+            onChange={(e) => setFilterClient(e.target.value)}
+            className="px-3 py-1.5 bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
           >
             <option value="">All Clients</option>
-            {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-        </div>
-        <div>
-          <label className="block text-xs font-medium text-slate-400 mb-1">IB Verified</label>
-          <select 
-            className="px-3 py-1.5 bg-slate-800 border border-slate-600 rounded-none text-sm focus:outline-none focus:border-blue-500"
-            value={filterVerified} onChange={e => setFilterVerified(e.target.value)}
-          >
-            <option value="all">All</option>
-            <option value="true">Verified</option>
-            <option value="false">Unverified</option>
-          </select>
-        </div>
-      </div>
-
-      <div className="bg-slate-700 border border-slate-600 rounded-none overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-slate-800 text-slate-400">
-            <tr>
-              <th className="px-4 py-3 border-b border-slate-600">Account #</th>
-              <th className="px-4 py-3 border-b border-slate-600">Broker Server</th>
-              <th className="px-4 py-3 border-b border-slate-600">Type</th>
-              <th className="px-4 py-3 border-b border-slate-600">IB Verified</th>
-              <th className="px-4 py-3 border-b border-slate-600">Client</th>
-              <th className="px-4 py-3 border-b border-slate-600">Created</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-600">
-            {accounts.map(acc => (
-              <tr key={acc.id} className="hover:bg-slate-600">
-                <td className="px-4 py-3 font-medium">{acc.account_number}</td>
-                <td className="px-4 py-3">{acc.broker_server}</td>
-                <td className="px-4 py-3">
-                  <span className={`inline-block px-2 py-1 text-xs font-semibold rounded-none ${acc.account_type === 'real' ? 'bg-blue-500' : 'bg-slate-500'}`}>
-                    {acc.account_type}
-                  </span>
-                </td>
-                <td className="px-4 py-3">
-                  <button onClick={() => toggleVerified(acc.id, acc.ib_verified)} className={`px-2 py-1 text-xs font-semibold rounded-none ${acc.ib_verified ? 'bg-emerald-500 text-white' : 'bg-slate-800 text-slate-400 border border-slate-600'}`}>
-                    {acc.ib_verified ? 'Yes' : 'No'}
-                  </button>
-                </td>
-                <td className="px-4 py-3">{acc.client?.name || 'Unknown'}</td>
-                <td className="px-4 py-3">{new Date(acc.created_at).toLocaleDateString()}</td>
-              </tr>
+            {clients.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
             ))}
-            {accounts.length === 0 && <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-400">No accounts found.</td></tr>}
-          </tbody>
-        </table>
+          </select>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span className="font-semibold text-neutral-700">IB Verification:</span>
+          <select
+            value={filterVerified}
+            onChange={(e) => setFilterVerified(e.target.value)}
+            className="px-3 py-1.5 bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
+          >
+            <option value="all">All Status</option>
+            <option value="true">Verified (Under IB)</option>
+            <option value="false">Pending Verification</option>
+          </select>
+        </div>
       </div>
 
+      {/* Main Table Card */}
+      <div className="bg-white border border-neutral-200 rounded-xl overflow-hidden shadow-none">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-neutral-50 text-neutral-500 font-semibold uppercase tracking-wider border-b border-neutral-200">
+              <tr>
+                <th className="px-5 py-3.5">Account #</th>
+                <th className="px-5 py-3.5">Broker Server</th>
+                <th className="px-5 py-3.5">Type</th>
+                <th className="px-5 py-3.5">IB Status</th>
+                <th className="px-5 py-3.5">Client ID</th>
+                <th className="px-5 py-3.5">Created</th>
+                <th className="px-5 py-3.5 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-neutral-100 text-neutral-800">
+              {loading ? (
+                <tr>
+                  <td colSpan={7} className="px-5 py-8 text-center text-neutral-400 font-mono">
+                    Loading accounts...
+                  </td>
+                </tr>
+              ) : accounts.length ? (
+                accounts.map((acc) => (
+                  <tr key={acc.id} className="hover:bg-neutral-50/70 transition-colors">
+                    <td className="px-5 py-3.5 font-mono font-bold text-neutral-900">
+                      {acc.account_number}
+                    </td>
+                    <td className="px-5 py-3.5 font-mono text-neutral-600">{acc.broker_server}</td>
+                    <td className="px-5 py-3.5">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium border border-neutral-300 bg-neutral-50 text-neutral-700 uppercase">
+                        {acc.account_type}
+                      </span>
+                    </td>
+                    <td className="px-5 py-3.5">
+                      <button
+                        onClick={() => toggleVerified(acc.id, acc.ib_verified)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
+                          acc.ib_verified
+                            ? 'border-neutral-900 bg-neutral-900 text-white'
+                            : 'border-neutral-300 bg-white hover:border-neutral-900 text-neutral-700'
+                        }`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            acc.ib_verified ? 'bg-white' : 'bg-neutral-400'
+                          }`}
+                        />
+                        {acc.ib_verified ? 'Verified IB' : 'Pending (Click to Verify)'}
+                      </button>
+                    </td>
+                    <td className="px-5 py-3.5 font-mono text-neutral-500">#{acc.client_id}</td>
+                    <td className="px-5 py-3.5 text-neutral-500 font-mono">
+                      {new Date(acc.created_at).toLocaleDateString()}
+                    </td>
+                    <td className="px-5 py-3.5 text-right">
+                      <button
+                        onClick={() => handleDelete(acc.id)}
+                        className="px-2.5 py-1 border border-neutral-200 hover:border-neutral-900 text-neutral-700 hover:text-neutral-900 rounded-md text-[11px] font-medium transition-colors bg-white"
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={7} className="px-5 py-10 text-center text-neutral-400 font-mono">
+                    No trading accounts found. Register a new account to begin.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Register Account Modal */}
       {showModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-slate-700 border border-slate-600 w-full max-w-md p-6 rounded-none shadow-2xl">
-            <h2 className="text-xl font-bold mb-4">Add Account</h2>
+        <div className="fixed inset-0 bg-neutral-900/40 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white border border-neutral-900 rounded-xl p-6 max-w-md w-full shadow-none">
+            <div className="flex items-center justify-between pb-3 mb-4 border-b border-neutral-100">
+              <h3 className="text-sm font-bold text-neutral-900">Register Trading Account</h3>
+              <button
+                onClick={() => setShowModal(false)}
+                className="text-neutral-400 hover:text-neutral-900 text-sm font-mono"
+              >
+                ✕
+              </button>
+            </div>
+
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
-                <label className="block text-sm font-medium mb-1">Account Number</label>
-                <input type="number" required className="w-full px-3 py-2 bg-slate-800 border border-slate-600 rounded-none" value={formData.account_number} onChange={e => setFormData({...formData, account_number: e.target.value})} />
-              </div>
-              <div>
-                <label className="block text-sm font-medium mb-1">Broker Server</label>
-                <input type="text" required className="w-full px-3 py-2 bg-slate-800 border border-slate-600 rounded-none" value={formData.broker_server} onChange={e => setFormData({...formData, broker_server: e.target.value})} />
-              </div>
-              <div>
-                <label className="block text-sm font-medium mb-1">Type</label>
-                <select className="w-full px-3 py-2 bg-slate-800 border border-slate-600 rounded-none" value={formData.account_type} onChange={e => setFormData({...formData, account_type: e.target.value})}>
-                  <option value="real">Real</option>
-                  <option value="demo">Demo</option>
+                <label className="block text-xs font-medium text-neutral-700 uppercase tracking-wider mb-1.5">
+                  Client Owner
+                </label>
+                <select
+                  required
+                  className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
+                  value={formData.client_id}
+                  onChange={(e) => setFormData({ ...formData, client_id: e.target.value })}
+                >
+                  <option value="">Select a registered client...</option>
+                  {clients.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} (#{c.id})
+                    </option>
+                  ))}
                 </select>
               </div>
+
               <div>
-                <label className="block text-sm font-medium mb-1">Client</label>
-                <select required className="w-full px-3 py-2 bg-slate-800 border border-slate-600 rounded-none" value={formData.client_id} onChange={e => setFormData({...formData, client_id: e.target.value})}>
-                  <option value="">Select a client</option>
-                  {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                <label className="block text-xs font-medium text-neutral-700 uppercase tracking-wider mb-1.5">
+                  MT4 Account Number
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. 12345678"
+                  className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900 font-mono"
+                  value={formData.account_number}
+                  onChange={(e) => setFormData({ ...formData, account_number: e.target.value })}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-neutral-700 uppercase tracking-wider mb-1.5">
+                  Broker Server Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. ValburyAsia-Live / ICMarkets-Live01"
+                  className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900 font-mono"
+                  value={formData.broker_server}
+                  onChange={(e) => setFormData({ ...formData, broker_server: e.target.value })}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-neutral-700 uppercase tracking-wider mb-1.5">
+                  Account Type
+                </label>
+                <select
+                  className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
+                  value={formData.account_type}
+                  onChange={(e) => setFormData({ ...formData, account_type: e.target.value })}
+                >
+                  <option value="real">Real Account</option>
+                  <option value="demo">Demo Account</option>
                 </select>
               </div>
-              <div className="flex justify-end space-x-3 pt-4">
-                <button type="button" onClick={() => setShowModal(false)} className="px-4 py-2 bg-slate-600 hover:bg-slate-500 rounded-none">Cancel</button>
-                <button type="submit" className="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-none">Save</button>
+
+              {/* Button Pair Pattern */}
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-neutral-100 mt-5">
+                <button
+                  type="button"
+                  onClick={() => setShowModal(false)}
+                  className="px-4 py-2 border border-neutral-300 hover:border-neutral-900 text-neutral-700 text-xs font-medium rounded-lg transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-medium rounded-lg transition-colors"
+                >
+                  Save Account
+                </button>
               </div>
             </form>
           </div>

@@ -1,15 +1,25 @@
 import { useState, useEffect } from 'react';
 import { api } from '../api/client';
+import { formatWIB } from '../utils/date';
 
 export function Licenses() {
   const [licenses, setLicenses] = useState<any[]>([]);
   const [accounts, setAccounts] = useState<any[]>([]);
   const [showModal, setShowModal] = useState(false);
   const [showRenewModal, setShowRenewModal] = useState<number | null>(null);
-  
-  const [formData, setFormData] = useState({ account_id: '', duration_type: 'monthly', duration_value: 1 });
-  const [renewData, setRenewData] = useState({ duration_type: 'monthly', duration_value: 1 });
+  const [copiedId, setCopiedId] = useState<number | null>(null);
+
+  const [formData, setFormData] = useState({
+    account_id: '',
+    duration_type: 'monthly',
+    duration_value: 1,
+  });
+  const [renewData, setRenewData] = useState({
+    duration_type: 'monthly',
+    duration_value: 1,
+  });
   const [filterStatus, setFilterStatus] = useState('all');
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     fetchLicenses();
@@ -18,18 +28,25 @@ export function Licenses() {
 
   const fetchLicenses = async () => {
     try {
+      setLoading(true);
       let url = '/admin/licenses';
       if (filterStatus !== 'all') url += `?status=${filterStatus}`;
       const data = await api.get<any[]>(url);
       setLicenses(data || []);
-    } catch (err) { console.error(err); }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
   };
 
   const fetchAccounts = async () => {
     try {
       const data = await api.get<any[]>('/admin/accounts');
       setAccounts(data || []);
-    } catch (err) { console.error(err); }
+    } catch (err) {
+      console.error(err);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -38,11 +55,14 @@ export function Licenses() {
       await api.post('/admin/licenses', {
         account_id: parseInt(formData.account_id, 10),
         duration_type: formData.duration_type,
-        duration_value: parseInt(formData.duration_value.toString(), 10)
+        duration_value: parseInt(formData.duration_value.toString(), 10),
       });
       setShowModal(false);
+      setFormData({ account_id: '', duration_type: 'monthly', duration_value: 1 });
       fetchLicenses();
-    } catch (err) { console.error(err); }
+    } catch (err) {
+      console.error(err);
+    }
   };
 
   const handleRenew = async (e: React.FormEvent) => {
@@ -51,141 +71,433 @@ export function Licenses() {
     try {
       await api.post(`/admin/licenses/${showRenewModal}/renew`, {
         duration_type: renewData.duration_type,
-        duration_value: parseInt(renewData.duration_value.toString(), 10)
+        duration_value: parseInt(renewData.duration_value.toString(), 10),
       });
       setShowRenewModal(null);
       fetchLicenses();
-    } catch (err) { console.error(err); }
+    } catch (err) {
+      console.error(err);
+    }
   };
 
   const updateStatus = async (id: number, status: string) => {
     try {
       await api.patch(`/admin/licenses/${id}`, { status });
       fetchLicenses();
-    } catch (err) { console.error(err); }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleDelete = async (id: number) => {
+    if (confirm('Permanently delete this license record?')) {
+      try {
+        await api.delete(`/admin/licenses/${id}`);
+        fetchLicenses();
+      } catch (err) {
+        console.error(err);
+      }
+    }
+  };
+
+  const copyToClipboard = (text: string, id: number) => {
+    navigator.clipboard.writeText(text);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 2000);
   };
 
   const getStatusBadge = (status: string) => {
-    const colors: Record<string, string> = {
-      active: 'bg-emerald-500',
-      suspended: 'bg-amber-500',
-      revoked: 'bg-red-500',
-      expired: 'bg-slate-500'
-    };
-    return <span className={`inline-block px-2 py-1 text-xs font-semibold rounded-none ${colors[status] || 'bg-slate-500'}`}>{status}</span>;
+    switch (status) {
+      case 'active':
+        return (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium border border-neutral-900 bg-neutral-900 text-white">
+            <span className="w-1.5 h-1.5 rounded-full bg-white inline-block" />
+            ACTIVE
+          </span>
+        );
+      case 'suspended':
+        return (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium border border-neutral-400 bg-neutral-100 text-neutral-800">
+            <span className="w-1.5 h-1.5 rounded-full bg-neutral-500 inline-block" />
+            SUSPENDED
+          </span>
+        );
+      case 'revoked':
+        return (
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-medium border border-neutral-300 bg-neutral-50 text-neutral-500 line-through">
+            REVOKED
+          </span>
+        );
+      case 'expired':
+      default:
+        return (
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-medium border border-neutral-200 bg-neutral-50 text-neutral-400">
+            EXPIRED
+          </span>
+        );
+    }
   };
 
+  const isExpiringSoon = (expiresAt: string) => {
+    const now = new Date();
+    const exp = new Date(expiresAt);
+    const diffDays = (exp.getTime() - now.getTime()) / (1000 * 3600 * 24);
+    return diffDays >= 0 && diffDays <= 7;
+  };
+
+  const allCount = licenses.length;
+  const activeCount = licenses.filter((l) => l.status === 'active' && new Date(l.expires_at) > new Date()).length;
+  const expiringCount = licenses.filter((l) => l.status === 'active' && isExpiringSoon(l.expires_at)).length;
+  const suspendedCount = licenses.filter((l) => l.status === 'suspended').length;
+  const revokedCount = licenses.filter((l) => l.status === 'revoked').length;
+  const expiredCount = licenses.filter((l) => l.status === 'expired' || new Date(l.expires_at) <= new Date()).length;
+
+  const filteredLicenses = licenses.filter((l) => {
+    if (filterStatus === 'all') return true;
+    if (filterStatus === 'active') return l.status === 'active' && new Date(l.expires_at) > new Date();
+    if (filterStatus === 'expiring') return l.status === 'active' && isExpiringSoon(l.expires_at);
+    if (filterStatus === 'suspended') return l.status === 'suspended';
+    if (filterStatus === 'revoked') return l.status === 'revoked';
+    if (filterStatus === 'expired') return l.status === 'expired' || new Date(l.expires_at) <= new Date();
+    return true;
+  });
+
   return (
-    <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <h1 className="text-2xl font-bold">Licenses</h1>
-        <button onClick={() => setShowModal(true)} className="bg-blue-500 hover:bg-blue-600 px-4 py-2 text-white font-medium rounded-none">Issue License</button>
-      </div>
-
-      <div className="bg-slate-700 p-4 border border-slate-600 rounded-none">
-        <label className="block text-xs font-medium text-slate-400 mb-1">Filter by Status</label>
-        <select 
-          className="px-3 py-1.5 bg-slate-800 border border-slate-600 rounded-none text-sm focus:outline-none focus:border-blue-500"
-          value={filterStatus} onChange={e => setFilterStatus(e.target.value)}
+    <div className="space-y-6 max-w-7xl mx-auto">
+      {/* Page Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-neutral-200">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight text-neutral-900">EA Licenses</h1>
+          <p className="text-xs text-neutral-500 mt-0.5">
+            Cryptographically signed HMAC-SHA256 licenses with flexible daily/monthly/yearly terms
+          </p>
+        </div>
+        <button
+          onClick={() => setShowModal(true)}
+          className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-medium rounded-lg transition-colors inline-flex items-center gap-2"
         >
-          <option value="all">All</option>
-          <option value="active">Active</option>
-          <option value="suspended">Suspended</option>
-          <option value="revoked">Revoked</option>
-          <option value="expired">Expired</option>
-        </select>
+          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          Issue New License
+        </button>
       </div>
 
-      <div className="bg-slate-700 border border-slate-600 rounded-none overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-slate-800 text-slate-400">
-            <tr>
-              <th className="px-4 py-3 border-b border-slate-600">ID</th>
-              <th className="px-4 py-3 border-b border-slate-600">Account</th>
-              <th className="px-4 py-3 border-b border-slate-600">Key</th>
-              <th className="px-4 py-3 border-b border-slate-600">Status</th>
-              <th className="px-4 py-3 border-b border-slate-600">Expires</th>
-              <th className="px-4 py-3 border-b border-slate-600 text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-600">
-            {licenses.map(lic => (
-              <tr key={lic.id} className="hover:bg-slate-600">
-                <td className="px-4 py-3">{lic.id}</td>
-                <td className="px-4 py-3">{lic.account?.account_number || 'Unknown'}</td>
-                <td className="px-4 py-3 font-mono text-xs">{lic.license_key ? `sk_...${lic.license_key.slice(-4)}` : 'N/A'}</td>
-                <td className="px-4 py-3">{getStatusBadge(lic.status)}</td>
-                <td className="px-4 py-3">{new Date(lic.expires_at).toLocaleDateString()}</td>
-                <td className="px-4 py-3 text-right space-x-2">
-                  {lic.status !== 'active' && <button onClick={() => updateStatus(lic.id, 'active')} className="text-emerald-500 hover:text-emerald-400 rounded-none">Activate</button>}
-                  {lic.status === 'active' && <button onClick={() => updateStatus(lic.id, 'suspended')} className="text-amber-500 hover:text-amber-400 rounded-none">Suspend</button>}
-                  {lic.status !== 'revoked' && <button onClick={() => updateStatus(lic.id, 'revoked')} className="text-red-500 hover:text-red-400 rounded-none">Revoke</button>}
-                  <button onClick={() => setShowRenewModal(lic.id)} className="text-blue-500 hover:text-blue-400 rounded-none">Renew</button>
-                </td>
+      {/* License Distribution Status Tabs (Relocated from Home) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-neutral-200 rounded-xl p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {[
+            { id: 'all', label: 'All Licenses', count: allCount },
+            { id: 'active', label: 'Active', count: activeCount },
+            { id: 'expiring', label: 'Expiring Soon (≤7d)', count: expiringCount },
+            { id: 'suspended', label: 'Suspended', count: suspendedCount },
+            { id: 'revoked', label: 'Revoked', count: revokedCount },
+            { id: 'expired', label: 'Expired', count: expiredCount },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setFilterStatus(tab.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-2 transition-colors ${
+                filterStatus === tab.id
+                  ? 'bg-neutral-900 text-white'
+                  : 'bg-neutral-50 border border-neutral-200 text-neutral-700 hover:bg-neutral-100 hover:text-neutral-900'
+              }`}
+            >
+              <span>{tab.label}</span>
+              <span
+                className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
+                  filterStatus === tab.id
+                    ? 'bg-neutral-800 text-neutral-200'
+                    : 'bg-white border border-neutral-200 text-neutral-600'
+                }`}
+              >
+                {tab.count}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        <span className="text-[11px] font-mono text-neutral-400 px-2">
+          {filteredLicenses.length} of {allCount} displayed
+        </span>
+      </div>
+
+      {/* Main Table Card */}
+      <div className="bg-white border border-neutral-200 rounded-xl overflow-hidden shadow-none">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-neutral-50 text-neutral-500 font-semibold uppercase tracking-wider border-b border-neutral-200">
+              <tr>
+                <th className="px-5 py-3.5">ID</th>
+                <th className="px-5 py-3.5">Account / Client</th>
+                <th className="px-5 py-3.5">License Key</th>
+                <th className="px-5 py-3.5">Duration</th>
+                <th className="px-5 py-3.5">Status</th>
+                <th className="px-5 py-3.5">Expires At</th>
+                <th className="px-5 py-3.5 text-right">Actions</th>
               </tr>
-            ))}
-            {licenses.length === 0 && <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-400">No licenses found.</td></tr>}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="divide-y divide-neutral-100 text-neutral-800">
+              {loading ? (
+                <tr>
+                  <td colSpan={7} className="px-5 py-8 text-center text-neutral-400 font-mono">
+                    Loading licenses...
+                  </td>
+                </tr>
+              ) : filteredLicenses.length ? (
+                filteredLicenses.map((lic) => {
+                  const rawKey = lic.key || lic.license_key || '';
+                  return (
+                    <tr key={lic.id} className="hover:bg-neutral-50/70 transition-colors">
+                      <td className="px-5 py-3.5 font-mono text-neutral-500">#{lic.id}</td>
+                      <td className="px-5 py-3.5">
+                        <div className="font-mono font-bold text-neutral-900">
+                          Acc #{lic.account_id}
+                        </div>
+                        <div className="text-[10px] text-neutral-400">Max Terminals: {lic.max_activations}</div>
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-[11px] text-neutral-800 bg-neutral-100 px-2 py-0.5 rounded border border-neutral-200">
+                            {rawKey}
+                          </span>
+                          <button
+                            onClick={() => copyToClipboard(rawKey, lic.id)}
+                            className="p-1 rounded text-neutral-400 hover:text-neutral-900 transition-colors"
+                            title="Copy License Key"
+                          >
+                            {copiedId === lic.id ? (
+                              <svg className="w-3.5 h-3.5 text-neutral-900" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                <polyline points="20 6 9 17 4 12" />
+                              </svg>
+                            ) : (
+                              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+                                <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+                              </svg>
+                            )}
+                          </button>
+                        </div>
+                      </td>
+                      <td className="px-5 py-3.5 font-mono text-neutral-600 capitalize">
+                        {lic.duration_value} {lic.duration_type}
+                      </td>
+                      <td className="px-5 py-3.5">{getStatusBadge(lic.status)}</td>
+                      <td className="px-5 py-3.5 font-mono text-neutral-600">
+                        {formatWIB(lic.expires_at, false)}
+                      </td>
+                      <td className="px-5 py-3.5 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          {lic.status !== 'active' && (
+                            <button
+                              onClick={() => updateStatus(lic.id, 'active')}
+                              className="px-2 py-0.5 border border-neutral-300 hover:border-neutral-900 rounded text-[11px] font-medium text-neutral-800 bg-white"
+                            >
+                              Activate
+                            </button>
+                          )}
+                          {lic.status === 'active' && (
+                            <button
+                              onClick={() => updateStatus(lic.id, 'suspended')}
+                              className="px-2 py-0.5 border border-neutral-300 hover:border-neutral-900 rounded text-[11px] font-medium text-neutral-700 bg-white"
+                            >
+                              Suspend
+                            </button>
+                          )}
+                          {lic.status !== 'revoked' && (
+                            <button
+                              onClick={() => updateStatus(lic.id, 'revoked')}
+                              className="px-2 py-0.5 border border-neutral-300 hover:border-neutral-900 rounded text-[11px] font-medium text-neutral-500 bg-white"
+                            >
+                              Revoke
+                            </button>
+                          )}
+                          <button
+                            onClick={() => setShowRenewModal(lic.id)}
+                            className="px-2 py-0.5 bg-neutral-900 hover:bg-neutral-800 text-white rounded text-[11px] font-medium transition-colors"
+                          >
+                            Renew
+                          </button>
+                          <button
+                            onClick={() => handleDelete(lic.id)}
+                            className="px-2 py-0.5 text-neutral-400 hover:text-neutral-900 text-[11px]"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              ) : (
+                <tr>
+                  <td colSpan={7} className="px-5 py-10 text-center text-neutral-400 font-mono">
+                    No license keys found. Click &quot;Issue New License&quot; to provision one.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
+      {/* Issue License Modal */}
       {showModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-slate-700 border border-slate-600 w-full max-w-md p-6 rounded-none shadow-2xl">
-            <h2 className="text-xl font-bold mb-4">Issue License</h2>
+        <div className="fixed inset-0 bg-neutral-900/40 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white border border-neutral-900 rounded-xl p-6 max-w-md w-full shadow-none">
+            <div className="flex items-center justify-between pb-3 mb-4 border-b border-neutral-100">
+              <h3 className="text-sm font-bold text-neutral-900">Issue License Key</h3>
+              <button
+                onClick={() => setShowModal(false)}
+                className="text-neutral-400 hover:text-neutral-900 text-sm font-mono"
+              >
+                ✕
+              </button>
+            </div>
+
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
-                <label className="block text-sm font-medium mb-1">Account</label>
-                <select required className="w-full px-3 py-2 bg-slate-800 border border-slate-600 rounded-none" value={formData.account_id} onChange={e => setFormData({...formData, account_id: e.target.value})}>
-                  <option value="">Select an account</option>
-                  {accounts.map(a => <option key={a.id} value={a.id}>{a.account_number} ({a.client?.name})</option>)}
+                <label className="block text-xs font-medium text-neutral-700 uppercase tracking-wider mb-1.5">
+                  Target Trading Account
+                </label>
+                <select
+                  required
+                  className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
+                  value={formData.account_id}
+                  onChange={(e) => setFormData({ ...formData, account_id: e.target.value })}
+                >
+                  <option value="">Select an account...</option>
+                  {accounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      Acc #{acc.account_number} ({acc.broker_server})
+                    </option>
+                  ))}
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-4">
+
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-sm font-medium mb-1">Duration Type</label>
-                  <select className="w-full px-3 py-2 bg-slate-800 border border-slate-600 rounded-none" value={formData.duration_type} onChange={e => setFormData({...formData, duration_type: e.target.value})}>
-                    <option value="daily">Daily</option>
-                    <option value="monthly">Monthly</option>
-                    <option value="yearly">Yearly</option>
+                  <label className="block text-xs font-medium text-neutral-700 uppercase tracking-wider mb-1.5">
+                    Duration Unit
+                  </label>
+                  <select
+                    className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
+                    value={formData.duration_type}
+                    onChange={(e) => setFormData({ ...formData, duration_type: e.target.value })}
+                  >
+                    <option value="daily">Daily (Days)</option>
+                    <option value="monthly">Monthly (Months)</option>
+                    <option value="yearly">Yearly (Years)</option>
                   </select>
                 </div>
+
                 <div>
-                  <label className="block text-sm font-medium mb-1">Duration Value</label>
-                  <input type="number" min="1" required className="w-full px-3 py-2 bg-slate-800 border border-slate-600 rounded-none" value={formData.duration_value} onChange={e => setFormData({...formData, duration_value: parseInt(e.target.value) || 1})} />
+                  <label className="block text-xs font-medium text-neutral-700 uppercase tracking-wider mb-1.5">
+                    Duration Value
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    required
+                    className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
+                    value={formData.duration_value}
+                    onChange={(e) =>
+                      setFormData({ ...formData, duration_value: parseInt(e.target.value, 10) || 1 })
+                    }
+                  />
                 </div>
               </div>
-              <div className="flex justify-end space-x-3 pt-4">
-                <button type="button" onClick={() => setShowModal(false)} className="px-4 py-2 bg-slate-600 hover:bg-slate-500 rounded-none">Cancel</button>
-                <button type="submit" className="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-none">Issue</button>
+
+              <div className="p-3 border border-neutral-200 rounded-lg bg-neutral-50 text-[11px] text-neutral-600 font-mono">
+                Key will be cryptographically generated (`sk_live_...`) with automated 24-hour grace tolerance.
+              </div>
+
+              {/* Button Pair Pattern */}
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-neutral-100 mt-5">
+                <button
+                  type="button"
+                  onClick={() => setShowModal(false)}
+                  className="px-4 py-2 border border-neutral-300 hover:border-neutral-900 text-neutral-700 text-xs font-medium rounded-lg transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-medium rounded-lg transition-colors"
+                >
+                  Generate & Activate
+                </button>
               </div>
             </form>
           </div>
         </div>
       )}
 
+      {/* Renew License Modal */}
       {showRenewModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-slate-700 border border-slate-600 w-full max-w-md p-6 rounded-none shadow-2xl">
-            <h2 className="text-xl font-bold mb-4">Renew License</h2>
+        <div className="fixed inset-0 bg-neutral-900/40 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white border border-neutral-900 rounded-xl p-6 max-w-md w-full shadow-none">
+            <div className="flex items-center justify-between pb-3 mb-4 border-b border-neutral-100">
+              <h3 className="text-sm font-bold text-neutral-900">
+                Renew License #{showRenewModal}
+              </h3>
+              <button
+                onClick={() => setShowRenewModal(null)}
+                className="text-neutral-400 hover:text-neutral-900 text-sm font-mono"
+              >
+                ✕
+              </button>
+            </div>
+
             <form onSubmit={handleRenew} className="space-y-4">
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-sm font-medium mb-1">Duration Type</label>
-                  <select className="w-full px-3 py-2 bg-slate-800 border border-slate-600 rounded-none" value={renewData.duration_type} onChange={e => setRenewData({...renewData, duration_type: e.target.value})}>
-                    <option value="daily">Daily</option>
-                    <option value="monthly">Monthly</option>
-                    <option value="yearly">Yearly</option>
+                  <label className="block text-xs font-medium text-neutral-700 uppercase tracking-wider mb-1.5">
+                    Extension Unit
+                  </label>
+                  <select
+                    className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
+                    value={renewData.duration_type}
+                    onChange={(e) => setRenewData({ ...renewData, duration_type: e.target.value })}
+                  >
+                    <option value="daily">Daily (Days)</option>
+                    <option value="monthly">Monthly (Months)</option>
+                    <option value="yearly">Yearly (Years)</option>
                   </select>
                 </div>
+
                 <div>
-                  <label className="block text-sm font-medium mb-1">Duration Value</label>
-                  <input type="number" min="1" required className="w-full px-3 py-2 bg-slate-800 border border-slate-600 rounded-none" value={renewData.duration_value} onChange={e => setRenewData({...renewData, duration_value: parseInt(e.target.value) || 1})} />
+                  <label className="block text-xs font-medium text-neutral-700 uppercase tracking-wider mb-1.5">
+                    Extension Value
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    required
+                    className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
+                    value={renewData.duration_value}
+                    onChange={(e) =>
+                      setRenewData({ ...renewData, duration_value: parseInt(e.target.value, 10) || 1 })
+                    }
+                  />
                 </div>
               </div>
-              <div className="flex justify-end space-x-3 pt-4">
-                <button type="button" onClick={() => setShowRenewModal(null)} className="px-4 py-2 bg-slate-600 hover:bg-slate-500 rounded-none">Cancel</button>
-                <button type="submit" className="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-none">Renew</button>
+
+              {/* Button Pair Pattern */}
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-neutral-100 mt-5">
+                <button
+                  type="button"
+                  onClick={() => setShowRenewModal(null)}
+                  className="px-4 py-2 border border-neutral-300 hover:border-neutral-900 text-neutral-700 text-xs font-medium rounded-lg transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-medium rounded-lg transition-colors"
+                >
+                  Extend Term
+                </button>
               </div>
             </form>
           </div>

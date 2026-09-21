@@ -7,6 +7,7 @@ import { Accounts } from './pages/Accounts';
 import { Licenses } from './pages/Licenses';
 import { Releases } from './pages/Releases';
 import { ValidationLogs } from './pages/ValidationLogs';
+import { AuditLogs } from './pages/AuditLogs';
 import { Settings } from './pages/Settings';
 
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
@@ -31,6 +32,7 @@ function App() {
           <Route path="licenses" element={<Licenses />} />
           <Route path="releases" element={<Releases />} />
           <Route path="logs" element={<ValidationLogs />} />
+          <Route path="audit-logs" element={<AuditLogs />} />
           <Route path="settings" element={<Settings />} />
         </Route>
       </Routes>

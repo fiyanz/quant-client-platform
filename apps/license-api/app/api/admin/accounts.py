@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_admin, get_db
 from app.models.models import Account, AdminUser
 from app.schemas.account import AccountCreate, AccountResponse, AccountUpdate
+from app.services.admin_service import create_audit_log
 
 router = APIRouter()
 
@@ -25,6 +26,13 @@ async def create_account(req: AccountCreate, db: AsyncSession = Depends(get_db),
     db.add(acc)
     await db.commit()
     await db.refresh(acc)
+    await create_audit_log(
+        db,
+        admin_id=current_user.id,
+        action="CREATE_ACCOUNT",
+        target=f"Account:{acc.id}",
+        details=f"Created account {acc.account_number} ({acc.broker_server}) for Client #{acc.client_id}"
+    )
     return acc
 
 @router.get("/{id}", response_model=AccountResponse)
@@ -45,6 +53,13 @@ async def update_account(id: int, req: AccountUpdate, db: AsyncSession = Depends
         acc.ib_verified = req.ib_verified
     await db.commit()
     await db.refresh(acc)
+    await create_audit_log(
+        db,
+        admin_id=current_user.id,
+        action="UPDATE_ACCOUNT",
+        target=f"Account:{acc.id}",
+        details=f"Updated account {acc.account_number} (ib_verified: {acc.ib_verified}, type: {acc.account_type})"
+    )
     return acc
 
 @router.delete("/{id}")
@@ -52,6 +67,14 @@ async def delete_account(id: int, db: AsyncSession = Depends(get_db), current_us
     acc = await db.get(Account, id)
     if not acc:
         raise HTTPException(status_code=404, detail="Account not found")
+    acc_num = acc.account_number
     await db.delete(acc)
     await db.commit()
+    await create_audit_log(
+        db,
+        admin_id=current_user.id,
+        action="DELETE_ACCOUNT",
+        target=f"Account:{id}",
+        details=f"Deleted account {acc_num}"
+    )
     return {"status": "success", "message": f"Account {id} deleted"}

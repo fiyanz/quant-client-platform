@@ -24,10 +24,14 @@ async def find_by_account(session: AsyncSession, account_number: str, broker_ser
     return result.scalars().first()
 
 def check_status(license: License) -> tuple[str, str | None]:
+    if license.status == LicenseStatus.SUSPENDED:
+        return license.status, "Lisensi ditangguhkan"
+    if license.status == LicenseStatus.REVOKED:
+        return license.status, "Lisensi dicabut"
     if license.status != LicenseStatus.ACTIVE:
-        return license.status, f"License is {license.status}"
+        return license.status, f"Status: {license.status}"
     if license.expires_at < datetime.utcnow():
-        return LicenseStatus.EXPIRED, "License has expired"
+        return LicenseStatus.EXPIRED, "Expired"
     return LicenseStatus.ACTIVE, None
 
 async def log_validation(session: AsyncSession, account_number: str, broker_server: str, client_ip: str, ea_version: str, result: str, reason: str | None = None):

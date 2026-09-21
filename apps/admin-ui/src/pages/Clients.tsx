@@ -5,6 +5,7 @@ export function Clients() {
   const [clients, setClients] = useState<any[]>([]);
   const [showModal, setShowModal] = useState(false);
   const [formData, setFormData] = useState({ name: '', contact: '' });
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     fetchClients();
@@ -12,10 +13,13 @@ export function Clients() {
 
   const fetchClients = async () => {
     try {
+      setLoading(true);
       const data = await api.get<any[]>('/admin/clients');
       setClients(data || []);
     } catch (err) {
       console.error(err);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -32,7 +36,7 @@ export function Clients() {
   };
 
   const handleDelete = async (id: number) => {
-    if (confirm('Are you sure you want to delete this client?')) {
+    if (confirm('Are you sure you want to remove this client?')) {
       try {
         await api.delete(`/admin/clients/${id}`);
         fetchClients();
@@ -43,73 +47,135 @@ export function Clients() {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <h1 className="text-2xl font-bold">Clients</h1>
-        <button 
+    <div className="space-y-6 max-w-7xl mx-auto">
+      {/* Page Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-neutral-200">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight text-neutral-900">Clients</h1>
+          <p className="text-xs text-neutral-500 mt-0.5">
+            Registered traders and account owners utilizing the EA cluster
+          </p>
+        </div>
+        <button
           onClick={() => setShowModal(true)}
-          className="bg-blue-500 hover:bg-blue-600 px-4 py-2 text-white font-medium rounded-none"
+          className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-medium rounded-lg transition-colors inline-flex items-center gap-2"
         >
-          Add Client
+          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          Add New Client
         </button>
       </div>
 
-      <div className="bg-slate-700 border border-slate-600 rounded-none overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-slate-800 text-slate-400">
-            <tr>
-              <th className="px-4 py-3 border-b border-slate-600 font-medium">ID</th>
-              <th className="px-4 py-3 border-b border-slate-600 font-medium">Name</th>
-              <th className="px-4 py-3 border-b border-slate-600 font-medium">Contact</th>
-              <th className="px-4 py-3 border-b border-slate-600 font-medium">Accounts</th>
-              <th className="px-4 py-3 border-b border-slate-600 font-medium">Created</th>
-              <th className="px-4 py-3 border-b border-slate-600 font-medium text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-600">
-            {clients.map(client => (
-              <tr key={client.id} className="hover:bg-slate-600">
-                <td className="px-4 py-3">{client.id}</td>
-                <td className="px-4 py-3 font-medium">{client.name}</td>
-                <td className="px-4 py-3">{client.contact}</td>
-                <td className="px-4 py-3">{client.accounts_count || 0}</td>
-                <td className="px-4 py-3">{new Date(client.created_at).toLocaleDateString()}</td>
-                <td className="px-4 py-3 text-right">
-                  <button onClick={() => handleDelete(client.id)} className="text-red-500 hover:text-red-400 rounded-none">Delete</button>
-                </td>
+      {/* Main Table Card */}
+      <div className="bg-white border border-neutral-200 rounded-xl overflow-hidden shadow-none">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-neutral-50 text-neutral-500 font-semibold uppercase tracking-wider border-b border-neutral-200">
+              <tr>
+                <th className="px-5 py-3.5">ID</th>
+                <th className="px-5 py-3.5">Full Name</th>
+                <th className="px-5 py-3.5">Contact Details</th>
+                <th className="px-5 py-3.5">Registered</th>
+                <th className="px-5 py-3.5 text-right">Actions</th>
               </tr>
-            ))}
-            {clients.length === 0 && (
-              <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-400">No clients found.</td></tr>
-            )}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="divide-y divide-neutral-100 text-neutral-800">
+              {loading ? (
+                <tr>
+                  <td colSpan={5} className="px-5 py-8 text-center text-neutral-400 font-mono">
+                    Loading clients...
+                  </td>
+                </tr>
+              ) : clients.length ? (
+                clients.map((client) => (
+                  <tr key={client.id} className="hover:bg-neutral-50/70 transition-colors">
+                    <td className="px-5 py-3.5 font-mono text-neutral-500">#{client.id}</td>
+                    <td className="px-5 py-3.5 font-semibold text-neutral-900">{client.name}</td>
+                    <td className="px-5 py-3.5 text-neutral-600">{client.contact}</td>
+                    <td className="px-5 py-3.5 text-neutral-500 font-mono">
+                      {new Date(client.created_at).toLocaleDateString()}
+                    </td>
+                    <td className="px-5 py-3.5 text-right">
+                      <button
+                        onClick={() => handleDelete(client.id)}
+                        className="px-2.5 py-1 border border-neutral-200 hover:border-neutral-900 text-neutral-700 hover:text-neutral-900 rounded-md text-[11px] font-medium transition-colors bg-white"
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={5} className="px-5 py-10 text-center text-neutral-400 font-mono">
+                    No clients registered yet. Click &quot;Add New Client&quot; to onboard.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
+      {/* Add Client Modal */}
       {showModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-slate-700 border border-slate-600 w-full max-w-md p-6 rounded-none shadow-2xl">
-            <h2 className="text-xl font-bold mb-4">Add Client</h2>
+        <div className="fixed inset-0 bg-neutral-900/40 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white border border-neutral-900 rounded-xl p-6 max-w-md w-full shadow-none">
+            <div className="flex items-center justify-between pb-3 mb-4 border-b border-neutral-100">
+              <h3 className="text-sm font-bold text-neutral-900">Add New Client</h3>
+              <button
+                onClick={() => setShowModal(false)}
+                className="text-neutral-400 hover:text-neutral-900 text-sm font-mono"
+              >
+                ✕
+              </button>
+            </div>
+
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
-                <label className="block text-sm font-medium mb-1">Name</label>
+                <label className="block text-xs font-medium text-neutral-700 uppercase tracking-wider mb-1.5">
+                  Client Name
+                </label>
                 <input
-                  type="text" required
-                  className="w-full px-3 py-2 bg-slate-800 border border-slate-600 rounded-none focus:outline-none focus:border-blue-500"
-                  value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})}
+                  type="text"
+                  required
+                  placeholder="e.g. Budi Santoso"
+                  className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
+                  value={formData.name}
+                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                 />
               </div>
+
               <div>
-                <label className="block text-sm font-medium mb-1">Contact</label>
+                <label className="block text-xs font-medium text-neutral-700 uppercase tracking-wider mb-1.5">
+                  Contact Info (Email / Telegram / WhatsApp)
+                </label>
                 <input
-                  type="text" required
-                  className="w-full px-3 py-2 bg-slate-800 border border-slate-600 rounded-none focus:outline-none focus:border-blue-500"
-                  value={formData.contact} onChange={e => setFormData({...formData, contact: e.target.value})}
+                  type="text"
+                  required
+                  placeholder="e.g. budi@gmail.com / @budi_trader"
+                  className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
+                  value={formData.contact}
+                  onChange={(e) => setFormData({ ...formData, contact: e.target.value })}
                 />
               </div>
-              <div className="flex justify-end space-x-3 pt-4">
-                <button type="button" onClick={() => setShowModal(false)} className="px-4 py-2 bg-slate-600 hover:bg-slate-500 rounded-none">Cancel</button>
-                <button type="submit" className="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-none">Save</button>
+
+              {/* Button Pair Pattern in Modal */}
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-neutral-100 mt-5">
+                <button
+                  type="button"
+                  onClick={() => setShowModal(false)}
+                  className="px-4 py-2 border border-neutral-300 hover:border-neutral-900 text-neutral-700 text-xs font-medium rounded-lg transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-medium rounded-lg transition-colors"
+                >
+                  Save Client
+                </button>
               </div>
             </form>
           </div>
