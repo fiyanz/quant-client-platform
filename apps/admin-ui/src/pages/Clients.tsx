@@ -6,6 +6,8 @@ export function Clients() {
   const [showModal, setShowModal] = useState(false);
   const [formData, setFormData] = useState({ name: '', contact: '' });
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     fetchClients();
@@ -25,13 +27,17 @@ export function Clients() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError(null);
+    setSubmitting(true);
     try {
       await api.post('/admin/clients', formData);
       setShowModal(false);
       setFormData({ name: '', contact: '' });
       fetchClients();
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setError(err.message || 'Gagal menambahkan klien.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -132,6 +138,23 @@ export function Clients() {
               </button>
             </div>
 
+            {/* Inline Error Banner */}
+            {error && (
+              <div className="mb-4 p-3 border border-neutral-900 bg-neutral-50 rounded-lg text-xs text-neutral-900 flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <span className="font-bold shrink-0">!</span>
+                  <span>{error}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setError(null)}
+                  className="text-neutral-400 hover:text-neutral-900 text-xs px-1"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium text-neutral-700 uppercase tracking-wider mb-1.5">
@@ -143,7 +166,10 @@ export function Clients() {
                   placeholder="e.g. Budi Santoso"
                   className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
                   value={formData.name}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                  onChange={(e) => {
+                    setError(null);
+                    setFormData({ ...formData, name: e.target.value });
+                  }}
                 />
               </div>
 
@@ -157,7 +183,10 @@ export function Clients() {
                   placeholder="e.g. budi@gmail.com / @budi_trader"
                   className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
                   value={formData.contact}
-                  onChange={(e) => setFormData({ ...formData, contact: e.target.value })}
+                  onChange={(e) => {
+                    setError(null);
+                    setFormData({ ...formData, contact: e.target.value });
+                  }}
                 />
               </div>
 
@@ -172,9 +201,12 @@ export function Clients() {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-medium rounded-lg transition-colors"
+                  disabled={submitting}
+                  className={`px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-medium rounded-lg transition-colors flex items-center gap-2 ${
+                    submitting ? 'opacity-60 cursor-not-allowed' : ''
+                  }`}
                 >
-                  Save Client
+                  {submitting ? 'Saving...' : 'Save Client'}
                 </button>
               </div>
             </form>

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import { formatWIB } from '../utils/date';
+import { Select } from '../components/Select';
 
 interface SystemStatus {
   api: { status: string; version: string; framework: string };
@@ -110,6 +111,10 @@ export function Dashboard() {
   });
 
   const [actionSuccessMsg, setActionSuccessMsg] = useState<string | null>(null);
+  const [onboardError, setOnboardError] = useState<string | null>(null);
+  const [onboardSubmitting, setOnboardSubmitting] = useState(false);
+  const [issueError, setIssueError] = useState<string | null>(null);
+  const [issueSubmitting, setIssueSubmitting] = useState(false);
 
   const loadAllData = async () => {
     try {
@@ -118,8 +123,8 @@ export function Dashboard() {
         api.get<SystemStatus>('/admin/dashboard/system-status'),
         api.get<ActionNeeded>('/admin/dashboard/action-needed'),
         api.get<StatsData>('/admin/dashboard/stats'),
-        api.get<{ points: TrendPoint[] }>(`/admin/dashboard/trend?range=${trendRange}`),
-        api.get<{ total_releases: number; releases: any[] }>('/admin/dashboard/releases-summary'),
+        api.get<any>(`/admin/dashboard/trend?range=${trendRange}`),
+        api.get<any>('/admin/dashboard/releases-summary'),
       ]);
 
       setSystemStatus(statusRes);
@@ -149,6 +154,7 @@ export function Dashboard() {
   };
 
   const handleOpenOnboard = (prefillAcc = '', prefillServer = '') => {
+    setOnboardError(null);
     setOnboardData({
       name: '',
       contact: '',
@@ -163,12 +169,15 @@ export function Dashboard() {
   };
 
   const handleOpenIssue = () => {
+    setIssueError(null);
     fetchAccounts();
     setShowIssueModal(true);
   };
 
   const handleOnboardSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setOnboardError(null);
+    setOnboardSubmitting(true);
     try {
       await api.post('/admin/clients/onboard', onboardData);
       setShowOnboardModal(false);
@@ -176,13 +185,17 @@ export function Dashboard() {
       setTimeout(() => setActionSuccessMsg(null), 4000);
       loadAllData();
     } catch (err: any) {
-      alert(`Gagal mendaftarkan klien: ${err.message || 'Error'}`);
+      setOnboardError(err.message || 'Gagal mendaftarkan klien. Silakan periksa kembali data yang dimasukkan.');
+    } finally {
+      setOnboardSubmitting(false);
     }
   };
 
   const handleIssueSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!issueData.account_id) return;
+    setIssueError(null);
+    setIssueSubmitting(true);
     try {
       await api.post('/admin/licenses', {
         account_id: parseInt(issueData.account_id, 10),
@@ -194,7 +207,9 @@ export function Dashboard() {
       setTimeout(() => setActionSuccessMsg(null), 4000);
       loadAllData();
     } catch (err: any) {
-      alert(`Gagal menerbitkan lisensi: ${err.message || 'Error'}`);
+      setIssueError(err.message || 'Gagal menerbitkan lisensi.');
+    } finally {
+      setIssueSubmitting(false);
     }
   };
 
@@ -759,6 +774,23 @@ export function Dashboard() {
               </button>
             </div>
 
+            {/* Inline Error Banner */}
+            {onboardError && (
+              <div className="mb-4 p-3 border border-neutral-900 bg-neutral-50 rounded-lg text-xs text-neutral-900 flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <span className="font-bold shrink-0">!</span>
+                  <span>{onboardError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOnboardError(null)}
+                  className="text-neutral-400 hover:text-neutral-900 text-xs px-1"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
             <form onSubmit={handleOnboardSubmit} className="space-y-4 text-xs">
               <div>
                 <label className="block font-semibold text-neutral-800 mb-1">Nama Klien *</label>
@@ -768,7 +800,10 @@ export function Dashboard() {
                   placeholder="e.g. Budi Santoso"
                   className="w-full px-3 py-2 border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
                   value={onboardData.name}
-                  onChange={(e) => setOnboardData({ ...onboardData, name: e.target.value })}
+                  onChange={(e) => {
+                    setOnboardError(null);
+                    setOnboardData({ ...onboardData, name: e.target.value });
+                  }}
                 />
               </div>
 
@@ -792,7 +827,10 @@ export function Dashboard() {
                     placeholder="e.g. 1002341"
                     className="w-full px-3 py-2 border border-neutral-300 rounded-lg font-mono text-neutral-900 focus:outline-none focus:border-neutral-900"
                     value={onboardData.account_number}
-                    onChange={(e) => setOnboardData({ ...onboardData, account_number: e.target.value })}
+                    onChange={(e) => {
+                      setOnboardError(null);
+                      setOnboardData({ ...onboardData, account_number: e.target.value });
+                    }}
                   />
                 </div>
 
@@ -804,21 +842,24 @@ export function Dashboard() {
                     placeholder="e.g. ValburyAsia-Live"
                     className="w-full px-3 py-2 border border-neutral-300 rounded-lg font-mono text-neutral-900 focus:outline-none focus:border-neutral-900"
                     value={onboardData.broker_server}
-                    onChange={(e) => setOnboardData({ ...onboardData, broker_server: e.target.value })}
+                    onChange={(e) => {
+                      setOnboardError(null);
+                      setOnboardData({ ...onboardData, broker_server: e.target.value });
+                    }}
                   />
                 </div>
               </div>
 
               <div>
                 <label className="block font-semibold text-neutral-800 mb-1">Tipe Akun</label>
-                <select
+                <Select
                   value={onboardData.account_type}
-                  onChange={(e) => setOnboardData({ ...onboardData, account_type: e.target.value })}
-                  className="w-full px-3 py-2 border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
-                >
-                  <option value="real">Real Trading Account</option>
-                  <option value="demo">Demo Testing Account</option>
-                </select>
+                  onChange={(val) => setOnboardData({ ...onboardData, account_type: val })}
+                  options={[
+                    { value: 'real', label: 'Real Trading Account', badge: 'REAL' },
+                    { value: 'demo', label: 'Demo Testing Account', badge: 'DEMO' },
+                  ]}
+                />
               </div>
 
               {/* Instant License Checkbox */}
@@ -837,15 +878,16 @@ export function Dashboard() {
                   <div className="grid grid-cols-2 gap-3 pt-2 border-t border-neutral-200">
                     <div>
                       <label className="block text-[11px] font-medium text-neutral-600 mb-1">Durasi</label>
-                      <select
+                      <Select
+                        size="sm"
                         value={onboardData.duration_type}
-                        onChange={(e) => setOnboardData({ ...onboardData, duration_type: e.target.value })}
-                        className="w-full px-2.5 py-1.5 border border-neutral-300 rounded-md bg-white text-neutral-900"
-                      >
-                        <option value="daily">Harian (Daily)</option>
-                        <option value="monthly">Bulanan (Monthly)</option>
-                        <option value="yearly">Tahunan (Yearly)</option>
-                      </select>
+                        onChange={(val) => setOnboardData({ ...onboardData, duration_type: val })}
+                        options={[
+                          { value: 'daily', label: 'Harian (Daily)' },
+                          { value: 'monthly', label: 'Bulanan (Monthly)' },
+                          { value: 'yearly', label: 'Tahunan (Yearly)' },
+                        ]}
+                      />
                     </div>
                     <div>
                       <label className="block text-[11px] font-medium text-neutral-600 mb-1">Jumlah</label>
@@ -871,9 +913,12 @@ export function Dashboard() {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-lg text-xs font-semibold"
+                  disabled={onboardSubmitting}
+                  className={`px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-lg text-xs font-semibold flex items-center gap-2 ${
+                    onboardSubmitting ? 'opacity-60 cursor-not-allowed' : ''
+                  }`}
                 >
-                  Selesaikan Onboard →
+                  {onboardSubmitting ? 'Mendaftarkan...' : 'Selesaikan Onboard →'}
                 </button>
               </div>
             </form>
@@ -897,36 +942,57 @@ export function Dashboard() {
               </button>
             </div>
 
+            {/* Inline Error Banner */}
+            {issueError && (
+              <div className="mb-4 p-3 border border-neutral-900 bg-neutral-50 rounded-lg text-xs text-neutral-900 flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <span className="font-bold shrink-0">!</span>
+                  <span>{issueError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIssueError(null)}
+                  className="text-neutral-400 hover:text-neutral-900 text-xs px-1"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
             <form onSubmit={handleIssueSubmit} className="space-y-4 text-xs">
               <div>
                 <label className="block font-semibold text-neutral-800 mb-1">Pilih Akun MT4</label>
-                <select
+                <Select
                   required
+                  searchable
+                  searchPlaceholder="Cari nomor akun atau server broker..."
+                  placeholder="Pilih Akun MT4..."
                   value={issueData.account_id}
-                  onChange={(e) => setIssueData({ ...issueData, account_id: e.target.value })}
-                  className="w-full px-3 py-2 border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
-                >
-                  <option value="">Pilih Akun...</option>
-                  {accountsList.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      Acc #{acc.account_number} ({acc.broker_server})
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => {
+                    setIssueError(null);
+                    setIssueData({ ...issueData, account_id: val });
+                  }}
+                  options={accountsList.map((acc) => ({
+                    value: String(acc.id),
+                    label: `Acc #${acc.account_number}`,
+                    sublabel: acc.broker_server,
+                    badge: acc.account_type?.toUpperCase() || 'MT4',
+                  }))}
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-neutral-800 mb-1">Tipe Durasi</label>
-                  <select
+                  <Select
                     value={issueData.duration_type}
-                    onChange={(e) => setIssueData({ ...issueData, duration_type: e.target.value })}
-                    className="w-full px-3 py-2 border border-neutral-300 rounded-lg text-neutral-900"
-                  >
-                    <option value="daily">Harian (Daily)</option>
-                    <option value="monthly">Bulanan (Monthly)</option>
-                    <option value="yearly">Tahunan (Yearly)</option>
-                  </select>
+                    onChange={(val) => setIssueData({ ...issueData, duration_type: val })}
+                    options={[
+                      { value: 'daily', label: 'Harian (Daily)' },
+                      { value: 'monthly', label: 'Bulanan (Monthly)' },
+                      { value: 'yearly', label: 'Tahunan (Yearly)' },
+                    ]}
+                  />
                 </div>
                 <div>
                   <label className="block font-semibold text-neutral-800 mb-1">Nilai Durasi</label>
@@ -951,9 +1017,12 @@ export function Dashboard() {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-lg text-xs font-semibold"
+                  disabled={issueSubmitting}
+                  className={`px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-lg text-xs font-semibold flex items-center gap-2 ${
+                    issueSubmitting ? 'opacity-60 cursor-not-allowed' : ''
+                  }`}
                 >
-                  Terbitkan Lisensi
+                  {issueSubmitting ? 'Menerbitkan...' : 'Terbitkan Lisensi'}
                 </button>
               </div>
             </form>

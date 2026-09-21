@@ -166,6 +166,21 @@ Header kartu yang selalu konsisten dengan judul tebal di kiri dan link aksi di k
 </div>
 ```
 
+### 4.6. Custom Dropdown & Select Component
+Pola dropdown kustom monokromatis menggantikan anak panah dan popover bawaan browser:
+- **Trigger Button**:
+  - Border: `border border-neutral-300 rounded-lg bg-white` dengan hover `border-neutral-400` dan state aktif/open `border-neutral-900 ring-1 ring-neutral-900`.
+  - Minimalist Chevron SVG: Garis geometris 2px yang berputar 180° secara halus saat dibuka (`rotate-180 transition-transform duration-200`).
+  - Mendukung prefix icon dan badge tag di sebelah teks label.
+- **Floating Menu (Popover)**:
+  - Kotak flat murni: `bg-white border border-neutral-900 rounded-lg shadow-none overflow-hidden z-50`.
+  - Max-height `max-h-56` dengan smooth scroll.
+  - Search Header: Input pencarian cepat di bagian atas menu dropdown beropsi banyak (`searchable={true}`) dengan ikon pencarian minimalis.
+  - Item opsi: `px-3 py-2 text-xs flex items-center justify-between cursor-pointer hover:bg-neutral-50`.
+  - Item aktif/terpilih: `bg-neutral-100 text-neutral-900 font-semibold` dengan ikon centang presisi `✓`.
+  - Dua varian ukuran: `size="sm"` (toolbar filter) dan `size="md"` (form modal input).
+  - Aksesibilitas: Click-outside auto-close, tombol `Escape`, dan navigasi keyboard `ArrowUp`/`ArrowDown`/`Enter`.
+
 ---
 
 ## 5. Ringkasan Implementasi untuk Komponen Lain
@@ -178,4 +193,6 @@ Header kartu yang selalu konsisten dengan judul tebal di kiri dan link aksi di k
 | **Table Head** | `bg-neutral-50 text-neutral-500 text-xs font-semibold uppercase tracking-wider border-b border-neutral-200 px-4 py-3` |
 | **Table Row** | `border-b border-neutral-100 hover:bg-neutral-50/70 transition-colors px-4 py-3 text-sm text-neutral-800` |
 | **Modal Container** | `bg-white border border-neutral-900 rounded-xl p-6 max-w-lg w-full shadow-none` |
-| **Input & Select** | `border border-neutral-300 rounded-lg px-3.5 py-2 text-sm text-neutral-900 bg-white focus:border-neutral-900 focus:outline-none` |
+| **Input Field** | `border border-neutral-300 rounded-lg px-3.5 py-2 text-sm text-neutral-900 bg-white focus:border-neutral-900 focus:outline-none` |
+| **Custom Select / Dropdown** | Trigger: `border border-neutral-300 rounded-lg px-3 py-1.5..2 text-xs..sm bg-white focus:border-neutral-900`. Menu: `border border-neutral-900 rounded-lg bg-white shadow-none z-50`. Chevron rotasi 180°. |
+

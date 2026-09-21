@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { api } from '../api/client';
 import { formatWIB } from '../utils/date';
+import { Select } from '../components/Select';
 
 export function ValidationLogs() {
   const [logs, setLogs] = useState<any[]>([]);
@@ -84,20 +85,23 @@ export function ValidationLogs() {
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="font-semibold text-neutral-700">Result:</span>
-            <select
-              className="px-3 py-1.5 bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
-              value={filterStatus}
-              onChange={(e) => {
-                setFilterStatus(e.target.value);
-                setPage(1);
-              }}
-            >
-              <option value="all">All Results</option>
-              <option value="valid">Valid (Accepted)</option>
-              <option value="rejected">Rejected (Failed)</option>
-              <option value="expired">Expired Term</option>
-            </select>
+            <span className="font-semibold text-neutral-700 shrink-0">Result:</span>
+            <div className="w-48">
+              <Select
+                size="sm"
+                value={filterStatus}
+                onChange={(val) => {
+                  setFilterStatus(val);
+                  setPage(1);
+                }}
+                options={[
+                  { value: 'all', label: 'All Results' },
+                  { value: 'valid', label: 'Valid (Accepted)', badge: 'PASS' },
+                  { value: 'rejected', label: 'Rejected (Failed)', badge: 'REJECT' },
+                  { value: 'expired', label: 'Expired Term', badge: 'EXPIRED' },
+                ]}
+              />
+            </div>
           </div>
         </div>
 

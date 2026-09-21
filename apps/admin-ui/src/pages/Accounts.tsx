@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { api } from '../api/client';
+import { Select } from '../components/Select';
 
 export function Accounts() {
   const [accounts, setAccounts] = useState<any[]>([]);
@@ -14,6 +15,8 @@ export function Accounts() {
   const [filterClient, setFilterClient] = useState('');
   const [filterVerified, setFilterVerified] = useState('all');
   const [loading, setLoading] = useState(true);
+  const [modalError, setModalError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     fetchAccounts();
@@ -30,7 +33,6 @@ export function Accounts() {
         params.append('ib_verified', filterVerified === 'true' ? 'true' : 'false');
       }
       if (params.toString()) url += `?${params.toString()}`;
-
       const data = await api.get<any[]>(url);
       setAccounts(data || []);
     } catch (err) {
@@ -51,6 +53,8 @@ export function Accounts() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setModalError(null);
+    setSubmitting(true);
     try {
       await api.post('/admin/accounts', {
         account_number: formData.account_number.toString(),
@@ -62,8 +66,10 @@ export function Accounts() {
       setShowModal(false);
       setFormData({ account_number: '', broker_server: '', account_type: 'real', client_id: '' });
       fetchAccounts();
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setModalError(err.message || 'Gagal menambahkan akun.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -111,32 +117,40 @@ export function Accounts() {
       {/* Filter Toolbar */}
       <div className="bg-white border border-neutral-200 rounded-xl p-4 flex flex-wrap items-center gap-4 text-xs">
         <div className="flex items-center gap-2">
-          <span className="font-semibold text-neutral-700">Filter Client:</span>
-          <select
-            value={filterClient}
-            onChange={(e) => setFilterClient(e.target.value)}
-            className="px-3 py-1.5 bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
-          >
-            <option value="">All Clients</option>
-            {clients.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+          <span className="font-semibold text-neutral-700 shrink-0">Filter Client:</span>
+          <div className="w-48">
+            <Select
+              size="sm"
+              searchable
+              searchPlaceholder="Cari klien..."
+              value={filterClient}
+              onChange={(val) => setFilterClient(val)}
+              options={[
+                { value: '', label: 'All Clients' },
+                ...clients.map((c) => ({
+                  value: String(c.id),
+                  label: c.name,
+                  sublabel: `Client #${c.id}`,
+                })),
+              ]}
+            />
+          </div>
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="font-semibold text-neutral-700">IB Verification:</span>
-          <select
-            value={filterVerified}
-            onChange={(e) => setFilterVerified(e.target.value)}
-            className="px-3 py-1.5 bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
-          >
-            <option value="all">All Status</option>
-            <option value="true">Verified (Under IB)</option>
-            <option value="false">Pending Verification</option>
-          </select>
+          <span className="font-semibold text-neutral-700 shrink-0">IB Verification:</span>
+          <div className="w-52">
+            <Select
+              size="sm"
+              value={filterVerified}
+              onChange={(val) => setFilterVerified(val)}
+              options={[
+                { value: 'all', label: 'All Status' },
+                { value: 'true', label: 'Verified (Under IB)', badge: 'IB' },
+                { value: 'false', label: 'Pending Verification', badge: 'PENDING' },
+              ]}
+            />
+          </div>
         </div>
       </div>
 
@@ -231,24 +245,44 @@ export function Accounts() {
               </button>
             </div>
 
+            {/* Inline Error Banner */}
+            {modalError && (
+              <div className="mb-4 p-3 border border-neutral-900 bg-neutral-50 rounded-lg text-xs text-neutral-900 flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <span className="font-bold shrink-0">!</span>
+                  <span>{modalError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModalError(null)}
+                  className="text-neutral-400 hover:text-neutral-900 text-xs px-1"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium text-neutral-700 uppercase tracking-wider mb-1.5">
                   Client Owner
                 </label>
-                <select
+                <Select
                   required
-                  className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
+                  searchable
+                  searchPlaceholder="Cari nama atau ID klien..."
+                  placeholder="Select a registered client..."
                   value={formData.client_id}
-                  onChange={(e) => setFormData({ ...formData, client_id: e.target.value })}
-                >
-                  <option value="">Select a registered client...</option>
-                  {clients.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} (#{c.id})
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => {
+                    setModalError(null);
+                    setFormData({ ...formData, client_id: val });
+                  }}
+                  options={clients.map((c) => ({
+                    value: String(c.id),
+                    label: c.name,
+                    sublabel: `Client #${c.id}${c.contact ? ` • ${c.contact}` : ''}`,
+                  }))}
+                />
               </div>
 
               <div>
@@ -261,7 +295,10 @@ export function Accounts() {
                   placeholder="e.g. 12345678"
                   className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900 font-mono"
                   value={formData.account_number}
-                  onChange={(e) => setFormData({ ...formData, account_number: e.target.value })}
+                  onChange={(e) => {
+                    setModalError(null);
+                    setFormData({ ...formData, account_number: e.target.value });
+                  }}
                 />
               </div>
 
@@ -275,7 +312,10 @@ export function Accounts() {
                   placeholder="e.g. ValburyAsia-Live / ICMarkets-Live01"
                   className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900 font-mono"
                   value={formData.broker_server}
-                  onChange={(e) => setFormData({ ...formData, broker_server: e.target.value })}
+                  onChange={(e) => {
+                    setModalError(null);
+                    setFormData({ ...formData, broker_server: e.target.value });
+                  }}
                 />
               </div>
 
@@ -283,14 +323,14 @@ export function Accounts() {
                 <label className="block text-xs font-medium text-neutral-700 uppercase tracking-wider mb-1.5">
                   Account Type
                 </label>
-                <select
-                  className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
+                <Select
                   value={formData.account_type}
-                  onChange={(e) => setFormData({ ...formData, account_type: e.target.value })}
-                >
-                  <option value="real">Real Account</option>
-                  <option value="demo">Demo Account</option>
-                </select>
+                  onChange={(val) => setFormData({ ...formData, account_type: val })}
+                  options={[
+                    { value: 'real', label: 'Real Account', badge: 'REAL' },
+                    { value: 'demo', label: 'Demo Account', badge: 'DEMO' },
+                  ]}
+                />
               </div>
 
               {/* Button Pair Pattern */}
@@ -304,9 +344,12 @@ export function Accounts() {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-medium rounded-lg transition-colors"
+                  disabled={submitting}
+                  className={`px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-medium rounded-lg transition-colors flex items-center gap-2 ${
+                    submitting ? 'opacity-60 cursor-not-allowed' : ''
+                  }`}
                 >
-                  Save Account
+                  {submitting ? 'Saving...' : 'Save Account'}
                 </button>
               </div>
             </form>

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { api } from '../api/client';
 import { formatWIB } from '../utils/date';
+import { Select } from '../components/Select';
 
 interface AuditLogItem {
   id: number;
@@ -84,24 +85,23 @@ export function AuditLogs() {
 
         {/* Filter Controls */}
         <div className="flex items-center gap-3">
-          <select
-            value={actionFilter}
-            onChange={(e) => {
-              setActionFilter(e.target.value);
-              setPage(1);
-            }}
-            className="px-3 py-2 bg-white border border-neutral-300 rounded-lg text-xs font-medium text-neutral-700 focus:outline-none focus:border-neutral-900"
-          >
-            {actionTypes.map((act) => (
-              <option key={act.value} value={act.value}>
-                {act.label}
-              </option>
-            ))}
-          </select>
+          <div className="w-56">
+            <Select
+              size="sm"
+              searchable
+              searchPlaceholder="Cari tipe aksi..."
+              value={actionFilter}
+              onChange={(val) => {
+                setActionFilter(val);
+                setPage(1);
+              }}
+              options={actionTypes}
+            />
+          </div>
 
           <button
             onClick={() => fetchLogs()}
-            className="px-3 py-2 border border-neutral-300 hover:border-neutral-900 rounded-lg text-xs font-medium text-neutral-700 hover:text-neutral-900 transition-colors bg-white"
+            className="px-3 py-1.5 border border-neutral-300 hover:border-neutral-900 rounded-lg text-xs font-medium text-neutral-700 hover:text-neutral-900 transition-colors bg-white shrink-0"
           >
             Refresh
           </button>

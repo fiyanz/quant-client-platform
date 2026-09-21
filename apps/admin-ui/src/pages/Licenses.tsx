@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { api } from '../api/client';
 import { formatWIB } from '../utils/date';
+import { Select } from '../components/Select';
 
 export function Licenses() {
   const [licenses, setLicenses] = useState<any[]>([]);
@@ -20,6 +21,10 @@ export function Licenses() {
   });
   const [filterStatus, setFilterStatus] = useState('all');
   const [loading, setLoading] = useState(true);
+  const [issueError, setIssueError] = useState<string | null>(null);
+  const [issueSubmitting, setIssueSubmitting] = useState(false);
+  const [renewError, setRenewError] = useState<string | null>(null);
+  const [renewSubmitting, setRenewSubmitting] = useState(false);
 
   useEffect(() => {
     fetchLicenses();
@@ -51,6 +56,8 @@ export function Licenses() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setIssueError(null);
+    setIssueSubmitting(true);
     try {
       await api.post('/admin/licenses', {
         account_id: parseInt(formData.account_id, 10),
@@ -60,14 +67,18 @@ export function Licenses() {
       setShowModal(false);
       setFormData({ account_id: '', duration_type: 'monthly', duration_value: 1 });
       fetchLicenses();
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setIssueError(err.message || 'Gagal menerbitkan lisensi.');
+    } finally {
+      setIssueSubmitting(false);
     }
   };
 
   const handleRenew = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!showRenewModal) return;
+    setRenewError(null);
+    setRenewSubmitting(true);
     try {
       await api.post(`/admin/licenses/${showRenewModal}/renew`, {
         duration_type: renewData.duration_type,
@@ -75,8 +86,10 @@ export function Licenses() {
       });
       setShowRenewModal(null);
       fetchLicenses();
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setRenewError(err.message || 'Gagal memperpanjang lisensi.');
+    } finally {
+      setRenewSubmitting(false);
     }
   };
 
@@ -355,24 +368,45 @@ export function Licenses() {
               </button>
             </div>
 
+            {/* Inline Error Banner */}
+            {issueError && (
+              <div className="mb-4 p-3 border border-neutral-900 bg-neutral-50 rounded-lg text-xs text-neutral-900 flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <span className="font-bold shrink-0">!</span>
+                  <span>{issueError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIssueError(null)}
+                  className="text-neutral-400 hover:text-neutral-900 text-xs px-1"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium text-neutral-700 uppercase tracking-wider mb-1.5">
                   Target Trading Account
                 </label>
-                <select
+                <Select
                   required
-                  className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
+                  searchable
+                  searchPlaceholder="Cari nomor akun atau broker..."
+                  placeholder="Select an account..."
                   value={formData.account_id}
-                  onChange={(e) => setFormData({ ...formData, account_id: e.target.value })}
-                >
-                  <option value="">Select an account...</option>
-                  {accounts.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      Acc #{acc.account_number} ({acc.broker_server})
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => {
+                    setIssueError(null);
+                    setFormData({ ...formData, account_id: val });
+                  }}
+                  options={accounts.map((acc) => ({
+                    value: String(acc.id),
+                    label: `Acc #${acc.account_number}`,
+                    sublabel: acc.broker_server,
+                    badge: acc.account_type?.toUpperCase() || 'MT4',
+                  }))}
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -380,15 +414,15 @@ export function Licenses() {
                   <label className="block text-xs font-medium text-neutral-700 uppercase tracking-wider mb-1.5">
                     Duration Unit
                   </label>
-                  <select
-                    className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
+                  <Select
                     value={formData.duration_type}
-                    onChange={(e) => setFormData({ ...formData, duration_type: e.target.value })}
-                  >
-                    <option value="daily">Daily (Days)</option>
-                    <option value="monthly">Monthly (Months)</option>
-                    <option value="yearly">Yearly (Years)</option>
-                  </select>
+                    onChange={(val) => setFormData({ ...formData, duration_type: val })}
+                    options={[
+                      { value: 'daily', label: 'Daily (Days)' },
+                      { value: 'monthly', label: 'Monthly (Months)' },
+                      { value: 'yearly', label: 'Yearly (Years)' },
+                    ]}
+                  />
                 </div>
 
                 <div>
@@ -423,9 +457,12 @@ export function Licenses() {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-medium rounded-lg transition-colors"
+                  disabled={issueSubmitting}
+                  className={`px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-medium rounded-lg transition-colors flex items-center gap-2 ${
+                    issueSubmitting ? 'opacity-60 cursor-not-allowed' : ''
+                  }`}
                 >
-                  Generate & Activate
+                  {issueSubmitting ? 'Generating...' : 'Generate & Activate'}
                 </button>
               </div>
             </form>
@@ -449,21 +486,41 @@ export function Licenses() {
               </button>
             </div>
 
+            {/* Inline Error Banner */}
+            {renewError && (
+              <div className="mb-4 p-3 border border-neutral-900 bg-neutral-50 rounded-lg text-xs text-neutral-900 flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <span className="font-bold shrink-0">!</span>
+                  <span>{renewError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRenewError(null)}
+                  className="text-neutral-400 hover:text-neutral-900 text-xs px-1"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
             <form onSubmit={handleRenew} className="space-y-4">
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-neutral-700 uppercase tracking-wider mb-1.5">
                     Extension Unit
                   </label>
-                  <select
-                    className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
+                  <Select
                     value={renewData.duration_type}
-                    onChange={(e) => setRenewData({ ...renewData, duration_type: e.target.value })}
-                  >
-                    <option value="daily">Daily (Days)</option>
-                    <option value="monthly">Monthly (Months)</option>
-                    <option value="yearly">Yearly (Years)</option>
-                  </select>
+                    onChange={(val) => {
+                      setRenewError(null);
+                      setRenewData({ ...renewData, duration_type: val });
+                    }}
+                    options={[
+                      { value: 'daily', label: 'Daily (Days)' },
+                      { value: 'monthly', label: 'Monthly (Months)' },
+                      { value: 'yearly', label: 'Yearly (Years)' },
+                    ]}
+                  />
                 </div>
 
                 <div>
@@ -476,9 +533,10 @@ export function Licenses() {
                     required
                     className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900"
                     value={renewData.duration_value}
-                    onChange={(e) =>
-                      setRenewData({ ...renewData, duration_value: parseInt(e.target.value, 10) || 1 })
-                    }
+                    onChange={(e) => {
+                      setRenewError(null);
+                      setRenewData({ ...renewData, duration_value: parseInt(e.target.value, 10) || 1 });
+                    }}
                   />
                 </div>
               </div>
@@ -494,9 +552,12 @@ export function Licenses() {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-medium rounded-lg transition-colors"
+                  disabled={renewSubmitting}
+                  className={`px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-medium rounded-lg transition-colors flex items-center gap-2 ${
+                    renewSubmitting ? 'opacity-60 cursor-not-allowed' : ''
+                  }`}
                 >
-                  Extend Term
+                  {renewSubmitting ? 'Extending...' : 'Extend Term'}
                 </button>
               </div>
             </form>

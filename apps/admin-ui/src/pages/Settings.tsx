@@ -10,6 +10,8 @@ export function Settings() {
   });
   const [loading, setLoading] = useState(true);
   const [savedMsg, setSavedMsg] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     fetchSettings();
@@ -28,12 +30,16 @@ export function Settings() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg(null);
+    setSaving(true);
     try {
       await api.put('/admin/settings', settings);
       setSavedMsg(true);
       setTimeout(() => setSavedMsg(false), 3000);
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Gagal menyimpan konfigurasi.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -73,6 +79,16 @@ export function Settings() {
         <div className="p-4 bg-neutral-900 text-white text-xs font-mono rounded-xl flex items-center justify-between transition-all">
           <span>✓ System settings saved successfully.</span>
           <button onClick={() => setSavedMsg(false)} className="text-neutral-400 hover:text-white">✕</button>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div className="p-4 border border-neutral-900 bg-neutral-50 text-neutral-900 text-xs rounded-xl flex items-center justify-between transition-all">
+          <div className="flex items-center gap-2">
+            <span className="font-bold">!</span>
+            <span>{errorMsg}</span>
+          </div>
+          <button onClick={() => setErrorMsg(null)} className="text-neutral-400 hover:text-neutral-900 text-xs">✕</button>
         </div>
       )}
 
@@ -226,9 +242,12 @@ export function Settings() {
           </button>
           <button
             type="submit"
-            className="px-5 py-2 text-xs font-semibold rounded-lg bg-neutral-900 text-white hover:bg-neutral-800 transition-colors"
+            disabled={saving}
+            className={`px-5 py-2 text-xs font-semibold rounded-lg bg-neutral-900 text-white hover:bg-neutral-800 transition-colors flex items-center gap-2 ${
+              saving ? 'opacity-60 cursor-not-allowed' : ''
+            }`}
           >
-            Save Configuration
+            {saving ? 'Saving...' : 'Save Configuration'}
           </button>
         </div>
       </form>

@@ -107,3 +107,28 @@ async def test_admin_full_workflow(client: AsyncClient):
     audit_resp = await client.get("/admin/audit-logs", headers=headers)
     assert audit_resp.status_code == 200
     assert len(audit_resp.json()["items"]) >= 1
+
+    # 16. Duplicate Onboard Client should return 409 Conflict
+    dup_onboard_resp = await client.post("/admin/clients/onboard", json={
+        "name": "Jane Doe 2",
+        "contact": "jane2@example.com",
+        "account_number": "87654321",
+        "broker_server": "ValburyAsia-Demo",
+        "account_type": "demo",
+        "issue_license": True,
+        "duration_type": "monthly",
+        "duration_value": 1
+    }, headers=headers)
+    assert dup_onboard_resp.status_code == 409
+    assert "sudah terdaftar" in dup_onboard_resp.json()["detail"]
+
+    # 17. Duplicate Account creation should return 409 Conflict
+    dup_acc_resp = await client.post("/admin/accounts", json={
+        "client_id": client_id,
+        "account_number": "87654321",
+        "broker_server": "ValburyAsia-Demo",
+        "account_type": "demo",
+        "ib_verified": False
+    }, headers=headers)
+    assert dup_acc_resp.status_code == 409
+    assert "sudah terdaftar" in dup_acc_resp.json()["detail"]

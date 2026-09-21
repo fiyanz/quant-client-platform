@@ -2,6 +2,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_admin, get_db
@@ -34,15 +35,35 @@ async def onboard_client(
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = Depends(get_current_admin)
 ):
+    if not req.name.strip():
+        raise HTTPException(status_code=400, detail="Nama klien tidak boleh kosong.")
+    if not req.account_number.strip():
+        raise HTTPException(status_code=400, detail="Nomor akun MT4 tidak boleh kosong.")
+    if not req.broker_server.strip():
+        raise HTTPException(status_code=400, detail="Nama broker server tidak boleh kosong.")
+
+    # 0. Check duplicate account
+    existing_acc = await db.scalar(
+        select(Account).where(
+            Account.account_number == req.account_number.strip(),
+            Account.broker_server == req.broker_server.strip()
+        )
+    )
+    if existing_acc:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Nomor akun '{req.account_number}' pada broker '{req.broker_server}' sudah terdaftar."
+        )
+
     # 1. Create Client
-    client = Client(name=req.name, contact=req.contact)
+    client = Client(name=req.name.strip(), contact=req.contact.strip())
     db.add(client)
     await db.flush()
 
     # 2. Create Account
     acc = Account(
-        account_number=req.account_number,
-        broker_server=req.broker_server,
+        account_number=req.account_number.strip(),
+        broker_server=req.broker_server.strip(),
         account_type=req.account_type,
         ib_verified=True,
         client_id=client.id
@@ -77,7 +98,15 @@ async def onboard_client(
         details=f"Onboarded '{req.name}', Acc: {req.account_number} ({req.broker_server}), License: {'Issued' if lic_obj else 'None'}"
     )
 
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail=f"Nomor akun '{req.account_number}' pada broker '{req.broker_server}' sudah terdaftar."
+        )
+
     await db.refresh(client)
     await db.refresh(acc)
     if lic_obj:

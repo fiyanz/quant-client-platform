@@ -10,6 +10,8 @@ export function Releases() {
     sha256_hash: '',
   });
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     fetchReleases();
@@ -29,6 +31,8 @@ export function Releases() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError(null);
+    setSubmitting(true);
     try {
       await api.post('/admin/releases', {
         version: formData.version,
@@ -38,8 +42,10 @@ export function Releases() {
       setShowModal(false);
       setFormData({ version: '', min_supported: '', sha256_hash: '' });
       fetchReleases();
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setError(err.message || 'Gagal mempublikasikan rilis versi baru.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -260,6 +266,23 @@ export function Releases() {
               </button>
             </div>
 
+            {/* Inline Error Banner */}
+            {error && (
+              <div className="mb-4 p-3 border border-neutral-900 bg-neutral-50 rounded-lg text-xs text-neutral-900 flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <span className="font-bold shrink-0">!</span>
+                  <span>{error}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setError(null)}
+                  className="text-neutral-400 hover:text-neutral-900 text-xs px-1"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium text-neutral-700 uppercase tracking-wider mb-1.5">
@@ -271,7 +294,10 @@ export function Releases() {
                   placeholder="3.50"
                   className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900 font-mono"
                   value={formData.version}
-                  onChange={(e) => setFormData({ ...formData, version: e.target.value })}
+                  onChange={(e) => {
+                    setError(null);
+                    setFormData({ ...formData, version: e.target.value });
+                  }}
                 />
               </div>
 
@@ -285,7 +311,10 @@ export function Releases() {
                   placeholder="3.40"
                   className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900 font-mono"
                   value={formData.min_supported}
-                  onChange={(e) => setFormData({ ...formData, min_supported: e.target.value })}
+                  onChange={(e) => {
+                    setError(null);
+                    setFormData({ ...formData, min_supported: e.target.value });
+                  }}
                 />
               </div>
 
@@ -299,7 +328,10 @@ export function Releases() {
                   placeholder="e.g. e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
                   className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900 font-mono"
                   value={formData.sha256_hash}
-                  onChange={(e) => setFormData({ ...formData, sha256_hash: e.target.value })}
+                  onChange={(e) => {
+                    setError(null);
+                    setFormData({ ...formData, sha256_hash: e.target.value });
+                  }}
                 />
               </div>
 
@@ -314,9 +346,12 @@ export function Releases() {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-medium rounded-lg transition-colors"
+                  disabled={submitting}
+                  className={`px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-medium rounded-lg transition-colors flex items-center gap-2 ${
+                    submitting ? 'opacity-60 cursor-not-allowed' : ''
+                  }`}
                 >
-                  Publish Version
+                  {submitting ? 'Publishing...' : 'Publish Version'}
                 </button>
               </div>
             </form>
