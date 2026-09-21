@@ -1,0 +1,65 @@
+{
+  "protocol_version": "1",
+  "vectors": [
+    {
+      "id": "vec-01",
+      "description": "Standard valid request — account aktif, signature cocok",
+      "license_key": "sk_test_aBcDeFgHiJkLmNoPqRsTuVwXyZ012345678",
+      "request": {
+        "account": 12345678,
+        "server": "ValburyAsia-Live",
+        "company": "Valbury Asia Futures",
+        "ea_version": "3.50",
+        "build_id": "",
+        "timestamp": 1695000000,
+        "nonce": "a1b2c3d4e5f6"
+      },
+      "expected_request_message": "12345678|1695000000|a1b2c3d4e5f6|ValburyAsia-Live|Valbury Asia Futures|3.50",
+      "expected_request_signature": "COMPUTE_AT_BUILD"
+    },
+    {
+      "id": "vec-02",
+      "description": "Response signature verification",
+      "license_key": "sk_test_aBcDeFgHiJkLmNoPqRsTuVwXyZ012345678",
+      "response": {
+        "status": "valid",
+        "expires_at": "2027-01-01T00:00:00Z",
+        "grace_hours": 24,
+        "nonce": "a1b2c3d4e5f6",
+        "server_time": 1695000005
+      },
+      "expected_response_message": "valid|2027-01-01T00:00:00Z|24|a1b2c3d4e5f6|1695000005",
+      "expected_response_signature": "COMPUTE_AT_BUILD"
+    },
+    {
+      "id": "vec-03",
+      "description": "HMAC-SHA256 basic — RFC 4231 compatible test",
+      "license_key": "key",
+      "message": "The quick brown fox jumps over the lazy dog",
+      "expected_hmac": "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8"
+    },
+    {
+      "id": "vec-04",
+      "description": "Empty message HMAC",
+      "license_key": "secret_key_123",
+      "message": "",
+      "expected_hmac": "COMPUTE_AT_BUILD"
+    },
+    {
+      "id": "vec-05",
+      "description": "Akun broker berbeda",
+      "license_key": "sk_test_SecondKeyForDifferentBroker99887766",
+      "request": {
+        "account": 88776655,
+        "server": "ICMarkets-Live08",
+        "company": "International Capital Markets Pty Ltd",
+        "ea_version": "3.10",
+        "build_id": "build_abc",
+        "timestamp": 1700000000,
+        "nonce": "f6e5d4c3b2a1"
+      },
+      "expected_request_message": "88776655|1700000000|f6e5d4c3b2a1|ICMarkets-Live08|International Capital Markets Pty Ltd|3.10",
+      "expected_request_signature": "COMPUTE_AT_BUILD"
+    }
+  ]
+}
