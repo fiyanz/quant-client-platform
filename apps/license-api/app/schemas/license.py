@@ -11,6 +11,11 @@ class LicenseCreate(BaseModel):
 class LicenseUpdate(BaseModel):
     status: str | None = None
 
+class LicenseRenew(BaseModel):
+    duration_type: str
+    duration_value: int
+
+
 class LicenseResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

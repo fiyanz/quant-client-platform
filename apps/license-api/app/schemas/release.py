@@ -8,6 +8,10 @@ class ReleaseCreate(BaseModel):
     min_supported: str
     sha256_hash: str
 
+class ReleaseUpdate(BaseModel):
+    revoked: bool | None = None
+
+
 class ReleaseResponse(ReleaseCreate):
     model_config = ConfigDict(from_attributes=True)
 

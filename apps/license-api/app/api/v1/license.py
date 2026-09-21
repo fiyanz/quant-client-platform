@@ -21,8 +21,10 @@ def compare_version(v1, v2):
         p1 = [int(x) for x in v1.split('.')]
         p2 = [int(x) for x in v2.split('.')]
         return p1 >= p2
-    except:
+    except (ValueError, AttributeError):
         return True
+
+
 
 @router.post("/validate", response_model=ValidateResponse)
 async def validate_license(req: ValidateRequest, request: Request, db: AsyncSession = Depends(get_db)):

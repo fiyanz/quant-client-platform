@@ -30,7 +30,7 @@ def check_status(license: License) -> tuple[str, str | None]:
         return LicenseStatus.EXPIRED, "License has expired"
     return LicenseStatus.ACTIVE, None
 
-async def log_validation(session: AsyncSession, account_number: str, broker_server: str, client_ip: str, ea_version: str, result: str, reason: str = None):
+async def log_validation(session: AsyncSession, account_number: str, broker_server: str, client_ip: str, ea_version: str, result: str, reason: str | None = None):
     log = ValidationLog(
         account_number=account_number,
         broker_server=broker_server,

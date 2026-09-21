@@ -1,0 +1,68 @@
+services:
+  # 1. PostgreSQL Database
+  db:
+    image: postgres:17-alpine
+    container_name: ea-platform-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgrespassword}
+      POSTGRES_DB: ${DB_NAME:-license_db}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-license_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # 2. FastAPI License API
+  api:
+    build:
+      context: ./apps/license-api
+      dockerfile: docker/Dockerfile
+    container_name: ea-platform-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${DB_USER:-postgres}:${DB_PASSWORD:-postgrespassword}@db:5432/${DB_NAME:-license_db}
+      ADMIN_SECRET_KEY: ${ADMIN_SECRET_KEY:-supersecretkey-change-in-production}
+      ADMIN_TOKEN_EXPIRE_MINUTES: ${ADMIN_TOKEN_EXPIRE_MINUTES:-60}
+      TIMESTAMP_TOLERANCE_SECONDS: ${TIMESTAMP_TOLERANCE_SECONDS:-300}
+      NONCE_EXPIRY_SECONDS: ${NONCE_EXPIRY_SECONDS:-600}
+      DEFAULT_GRACE_HOURS: ${DEFAULT_GRACE_HOURS:-24}
+      GLOBAL_KILL_SWITCH: ${GLOBAL_KILL_SWITCH:-False}
+    expose:
+      - "8000"
+
+  # 3. React Admin Dashboard
+  admin-ui:
+    build:
+      context: ./apps/admin-ui
+      dockerfile: Dockerfile
+    container_name: ea-platform-admin-ui
+    restart: unless-stopped
+    depends_on:
+      - api
+    expose:
+      - "80"
+
+  # 4. Gateway Reverse Proxy (Nginx)
+  gateway:
+    image: nginx:alpine
+    container_name: ea-platform-gateway
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-80}:80"
+    volumes:
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - api
+      - admin-ui
+
+volumes:
+  pgdata:

@@ -21,12 +21,9 @@ dependencies = [
     "uvicorn[standard]>=0.32.0",
 ]
 
-[project.scripts]
-license-api = "license_api:main"
+[tool.uv]
+package = false
 
-[build-system]
-requires = ["uv_build>=0.12.5,<0.13.0"]
-build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
@@ -36,3 +33,11 @@ dev = [
     "pytest-asyncio>=0.24.0",
     "ruff>=0.8.0",
 ]
+
+[tool.ruff.lint]
+ignore = ["B008", "DTZ003"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+asyncio_mode = "auto"
+
