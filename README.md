@@ -19,19 +19,30 @@ Platform monorepo institusional untuk perdagangan otomatis berbasis algoritma ku
 
 ## 🏛️ Arsitektur Singkat
 
-```
-Klien MT4 (Windows/VPS)             Cloud VPS / Docker Host                 Server Broker
-┌────────────────────────┐  HTTPS   ┌───────────────────────────────┐       ┌─────────────────┐
-│ Expert Advisor (.ex4)  │─────────►│ Nginx Reverse Proxy (Gateway) │       │ Terminal MT4    │
-│ - Liquidity Tracker    │◄─────────│   (Rate limit 30r/m, + TLS)    │       │ Broker klien │
-│ - Risk Manager         │ Signed   ├───────────────────────────────┤       │  (pilihan)   │
-│ - Native HMAC Client   │ Request/ │ FastAPI License API Service   │       └────────┬────────┘
-└───────────┬────────────┘ Response ├───────────────────────────────┤                │
-            │                       │ PostgreSQL 17 Relational DB   │                │
-            │                       ├───────────────────────────────┤                │
-            │ Order Execution       │ React 19 Admin Dashboard      │                │
-            └───────────────────────┼───────────────────────────────┼────────────────┘
-                                    └───────────────────────────────┘
+```mermaid
+flowchart LR
+  subgraph broker["Server Broker"]
+    TERM["Terminal MT4 / MT5 klien<br/>order &amp; quote"]
+  end
+
+  subgraph klien["Klien — Windows atau VPS"]
+    EA["Expert Advisor<br/>Liquidity Tracker · Risk Manager"]
+    HMAC["LicenseClient.mqh<br/>HMAC-SHA256 · nonce · timestamp"]
+  end
+
+  subgraph host["Cloud VPS / Docker Host"]
+    GW["Nginx Gateway<br/>rate limit 30r/m"]
+    API["FastAPI License API<br/>/v1/license/validate · /admin/*"]
+    DB[("PostgreSQL 17")]
+    UI["React 19 Admin Dashboard"]
+  end
+
+  TERM <-->|"order execution"| EA
+  HMAC -->|"signed request"| GW
+  GW -->|"signed response"| HMAC
+  GW --> API
+  API --> DB
+  UI --> API
 ```
 
 > **TLS:** stack bawaan berjalan HTTP di port 80 (untuk development lokal).
