@@ -37,6 +37,13 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+      # First boot runs initdb, which on a small VPS takes noticeably longer than
+      # interval x retries (25s). Without this, Compose starts counting failed
+      # probes from the first second and marks the container unhealthy while
+      # PostgreSQL is still initialising -- then refuses to start the api that
+      # was waiting on a database which was fine all along. Probe failures inside
+      # start_period do not count toward retries.
+      start_period: 120s
 
   api:
     # Pin TAG in .env.production to a commit SHA to roll back to a known build.
