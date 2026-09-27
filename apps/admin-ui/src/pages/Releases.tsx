@@ -72,32 +72,6 @@ export function Releases() {
     }
   };
 
-  const eaPortfolio = [
-    {
-      title: 'LT v3 H1 (Daily SMC)',
-      version: 'v3.10',
-      description: 'Smart Money Concepts liquidity tracker with ATR SL/TP, 50% partial close at BE trigger.',
-      tags: ['XAUUSD', 'H1', 'ATR SL/TP', 'Auto-Flip'],
-      magic: '20260920',
-      binaryName: 'LiquidityTracker_v3.10.ex4',
-    },
-    {
-      title: 'LT v3 Valbury DynamicTP',
-      version: 'v3.50',
-      description: 'Targets real structural liquidity pools (PDH/PDL, Swings) with min 1.5x R:R and auto DST.',
-      tags: ['XAUUSD', 'H1', 'Dynamic TP', 'Valbury DST'],
-      magic: '20260929',
-      binaryName: 'LiquidityTracker_v3.50_DynamicTP.ex4',
-    },
-    {
-      title: 'LT v3 FixedLot Edition',
-      version: 'v3.30',
-      description: 'Fixed volume risk model (0.05) with stepped trailing stop for disciplined equity curve.',
-      tags: ['XAUUSD', 'H1', 'Fixed Lot', 'Stepped Trail'],
-      magic: '20260926',
-      binaryName: 'LiquidityTracker_v3.30_FixedLot.ex4',
-    },
-  ];
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
@@ -106,7 +80,7 @@ export function Releases() {
         <div>
           <h1 className="text-xl font-bold tracking-tight text-neutral-900">EA Releases & Versioning</h1>
           <p className="text-xs text-neutral-500 mt-0.5">
-            Published MT4 Expert Advisor builds with integrity SHA256 hashes and minimum version enforcement
+            Published EA builds with integrity SHA256 hashes and minimum version enforcement. Publish one row per platform-version (e.g. 3.20 for MT4 and 3.20-mt5 for MT5) so usage is reported separately.
           </p>
         </div>
         <button
@@ -118,58 +92,6 @@ export function Releases() {
           </svg>
           Publish Release
         </button>
-      </div>
-
-      {/* MT4 Algorithm Portfolio Overview (Relocated from Home) */}
-      <div>
-        <div className="flex items-center justify-between mb-3 px-1">
-          <div>
-            <h3 className="text-sm font-bold text-neutral-900 uppercase">Algorithm Architecture & Variants</h3>
-            <p className="text-xs text-neutral-500">
-              Active compiled build specifications (.ex4 binary distribution only — source protected)
-            </p>
-          </div>
-          <span className="text-xs font-mono text-neutral-400">XAUUSD H1 Core</span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {eaPortfolio.map((ea, idx) => (
-            <div
-              key={idx}
-              className="bg-white border border-neutral-200 rounded-xl p-5 flex flex-col justify-between"
-            >
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <h4 className="text-sm font-bold text-neutral-900">{ea.title}</h4>
-                  <span className="text-[10px] font-mono border border-neutral-200 px-1.5 py-0.5 rounded bg-neutral-50 text-neutral-600">
-                    {ea.version}
-                  </span>
-                </div>
-                <p className="text-xs text-neutral-600 mb-4 leading-relaxed line-clamp-2">
-                  {ea.description}
-                </p>
-
-                <div className="flex flex-wrap gap-1.5 mb-4">
-                  {ea.tags.map((tag, tIdx) => (
-                    <span
-                      key={tIdx}
-                      className="px-2 py-0.5 rounded-full text-[10px] font-medium border border-neutral-200 bg-neutral-50 text-neutral-700"
-                    >
-                      {tag}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              <div className="pt-3 border-t border-neutral-100 flex items-center justify-between text-xs">
-                <span className="font-mono text-[11px] text-neutral-500">Magic: {ea.magic}</span>
-                <span className="font-mono text-[10px] text-neutral-500 bg-neutral-100 border border-neutral-200 px-2 py-0.5 rounded">
-                  {ea.binaryName}
-                </span>
-              </div>
-            </div>
-          ))}
-        </div>
       </div>
 
       {/* Main Table Card */}
@@ -197,9 +119,9 @@ export function Releases() {
                 releases.map((rel) => (
                   <tr key={rel.id} className="hover:bg-neutral-50/70 transition-colors">
                     <td className="px-5 py-3.5 font-mono font-bold text-neutral-900">
-                      v{rel.version}
+                      {rel.version}
                     </td>
-                    <td className="px-5 py-3.5 font-mono text-neutral-600">v{rel.min_supported}</td>
+                    <td className="px-5 py-3.5 font-mono text-neutral-600">{rel.min_supported}</td>
                     <td className="px-5 py-3.5">
                       <span className="font-mono text-[11px] text-neutral-600 bg-neutral-100 px-2 py-0.5 rounded border border-neutral-200">
                         {rel.sha256_hash?.length > 20

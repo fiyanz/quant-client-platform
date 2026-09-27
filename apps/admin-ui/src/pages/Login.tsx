@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../api/client';
+import { api, ApiError, setToken } from '../api/client';
 
 interface LoginResponse {
   access_token?: string;
@@ -23,13 +23,13 @@ export function Login() {
       const response = await api.post<LoginResponse>('/admin/auth/login', { username, password });
       const token = response.access_token || response.token;
       if (token) {
-        localStorage.setItem('token', token);
+        setToken(token);
         navigate('/');
       } else {
         setError('Token autentikasi tidak ditemukan dari server');
       }
-    } catch (err: any) {
-      setError(err.message || 'Login failed. Please check your credentials.');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Login failed. Please check your credentials.');
     } finally {
       setLoading(false);
     }

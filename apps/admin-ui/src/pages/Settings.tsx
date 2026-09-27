@@ -12,6 +12,7 @@ export function Settings() {
   const [savedMsg, setSavedMsg] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [resetting, setResetting] = useState(false);
 
   useEffect(() => {
     fetchSettings();
@@ -33,7 +34,9 @@ export function Settings() {
     setErrorMsg(null);
     setSaving(true);
     try {
-      await api.put('/admin/settings', settings);
+      // Render what the server actually persisted, not what was typed.
+      const saved = await api.put<any>('/admin/settings', settings);
+      if (saved) setSettings(saved);
       setSavedMsg(true);
       setTimeout(() => setSavedMsg(false), 3000);
     } catch (err: any) {
@@ -43,13 +46,22 @@ export function Settings() {
     }
   };
 
-  const handleReset = () => {
-    setSettings({
-      grace_period_hours: 24,
-      global_kill_switch: false,
-      timestamp_tolerance_seconds: 300,
-      rate_limit_per_minute: 60
-    });
+  // Calls the server so the database overrides are dropped too. Resetting local
+  // state alone would leave the kill switch enabled on the backend while the UI
+  // claimed it was off.
+  const handleReset = async () => {
+    setErrorMsg(null);
+    setResetting(true);
+    try {
+      const restored = await api.post<any>('/admin/settings/reset');
+      if (restored) setSettings(restored);
+      setSavedMsg(true);
+      setTimeout(() => setSavedMsg(false), 3000);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Gagal mereset konfigurasi.');
+    } finally {
+      setResetting(false);
+    }
   };
 
   if (loading) {
@@ -236,9 +248,10 @@ export function Settings() {
           <button
             type="button"
             onClick={handleReset}
-            className="px-4 py-2 text-xs font-semibold rounded-lg border border-neutral-300 text-neutral-700 hover:bg-neutral-100 transition-colors"
+            disabled={resetting}
+            className="px-4 py-2 text-xs font-semibold rounded-lg border border-neutral-300 text-neutral-700 hover:bg-neutral-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            Reset Defaults
+            {resetting ? 'Resetting...' : 'Reset to Server Defaults'}
           </button>
           <button
             type="submit"

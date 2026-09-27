@@ -9,16 +9,24 @@ import { Releases } from './pages/Releases';
 import { ValidationLogs } from './pages/ValidationLogs';
 import { AuditLogs } from './pages/AuditLogs';
 import { Settings } from './pages/Settings';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { clearToken, isAuthenticated } from './api/client';
 
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
-  const token = localStorage.getItem('token');
-  if (!token || token === 'undefined' || token === 'null' || token.trim() === '') {
-    localStorage.removeItem('token');
+  if (!isAuthenticated()) {
+    clearToken();
     return <Navigate to="/login" replace />;
   }
   return <>{children}</>;
 };
 
+// A per-section boundary so a crash in one panel leaves the rest of the console
+// usable, instead of blanking the whole app.
+const SectionBoundary = ({ children }: { children: React.ReactNode }) => (
+  <ErrorBoundary label="Halaman ini gagal ditampilkan">
+    {children}
+  </ErrorBoundary>
+);
 
 function App() {
   return (
@@ -26,14 +34,14 @@ function App() {
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/" element={<ProtectedRoute><Layout /></ProtectedRoute>}>
-          <Route index element={<Dashboard />} />
-          <Route path="clients" element={<Clients />} />
-          <Route path="accounts" element={<Accounts />} />
-          <Route path="licenses" element={<Licenses />} />
-          <Route path="releases" element={<Releases />} />
-          <Route path="logs" element={<ValidationLogs />} />
-          <Route path="audit-logs" element={<AuditLogs />} />
-          <Route path="settings" element={<Settings />} />
+          <Route index element={<SectionBoundary><Dashboard /></SectionBoundary>} />
+          <Route path="clients" element={<SectionBoundary><Clients /></SectionBoundary>} />
+          <Route path="accounts" element={<SectionBoundary><Accounts /></SectionBoundary>} />
+          <Route path="licenses" element={<SectionBoundary><Licenses /></SectionBoundary>} />
+          <Route path="releases" element={<SectionBoundary><Releases /></SectionBoundary>} />
+          <Route path="logs" element={<SectionBoundary><ValidationLogs /></SectionBoundary>} />
+          <Route path="audit-logs" element={<SectionBoundary><AuditLogs /></SectionBoundary>} />
+          <Route path="settings" element={<SectionBoundary><Settings /></SectionBoundary>} />
         </Route>
       </Routes>
     </Router>

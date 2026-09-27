@@ -1,11 +1,32 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { api } from '../api/client';
 import { formatWIB } from '../utils/date';
 import { Select } from '../components/Select';
+import { useApiResource } from '../hooks/useApiResource';
+
+interface LicenseRow {
+  id: number;
+  account_id: number;
+  key: string;
+  status: string;
+  duration_type: string;
+  duration_value: number;
+  starts_at: string;
+  expires_at: string;
+  max_activations: number;
+  created_at: string;
+  updated_at: string;
+}
+
+interface AccountRow {
+  id: number;
+  account_number: string;
+  broker_server: string;
+  account_type: string;
+  client_id: number;
+}
 
 export function Licenses() {
-  const [licenses, setLicenses] = useState<any[]>([]);
-  const [accounts, setAccounts] = useState<any[]>([]);
   const [showModal, setShowModal] = useState(false);
   const [showRenewModal, setShowRenewModal] = useState<number | null>(null);
   const [copiedId, setCopiedId] = useState<number | null>(null);
@@ -20,39 +41,30 @@ export function Licenses() {
     duration_value: 1,
   });
   const [filterStatus, setFilterStatus] = useState('all');
-  const [loading, setLoading] = useState(true);
   const [issueError, setIssueError] = useState<string | null>(null);
   const [issueSubmitting, setIssueSubmitting] = useState(false);
   const [renewError, setRenewError] = useState<string | null>(null);
   const [renewSubmitting, setRenewSubmitting] = useState(false);
 
-  useEffect(() => {
-    fetchLicenses();
-    fetchAccounts();
-  }, [filterStatus]);
+  // Refetching on filterStatus is exactly where the old bare useEffect raced:
+  // two overlapping requests could resolve out of order and leave the table
+  // showing results for the previously selected filter.
+  const licensesResource = useApiResource<LicenseRow[]>(
+    (signal) =>
+      api.get<LicenseRow[]>('/admin/licenses', {
+        signal,
+        query: filterStatus === 'all' ? undefined : { status: filterStatus },
+      }),
+    [filterStatus],
+  );
+  const accountsResource = useApiResource<AccountRow[]>((signal) =>
+    api.get<AccountRow[]>('/admin/accounts', { signal }),
+  );
 
-  const fetchLicenses = async () => {
-    try {
-      setLoading(true);
-      let url = '/admin/licenses';
-      if (filterStatus !== 'all') url += `?status=${filterStatus}`;
-      const data = await api.get<any[]>(url);
-      setLicenses(data || []);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchAccounts = async () => {
-    try {
-      const data = await api.get<any[]>('/admin/accounts');
-      setAccounts(data || []);
-    } catch (err) {
-      console.error(err);
-    }
-  };
+  const licenses = licensesResource.data ?? [];
+  const accounts = accountsResource.data ?? [];
+  const loading = licensesResource.loading;
+  const fetchLicenses = licensesResource.reload;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -259,7 +271,7 @@ export function Licenses() {
                 </tr>
               ) : filteredLicenses.length ? (
                 filteredLicenses.map((lic) => {
-                  const rawKey = lic.key || lic.license_key || '';
+                  const rawKey = lic.key ?? '';
                   return (
                     <tr key={lic.id} className="hover:bg-neutral-50/70 transition-colors">
                       <td className="px-5 py-3.5 font-mono text-neutral-500">#{lic.id}</td>

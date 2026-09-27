@@ -32,6 +32,7 @@ private:
     int m_serverGraceHours;
     string m_minVersion;
     bool m_killSwitch;
+    int m_nonceCounter;
     
     CLogger *m_log;
     CHttpClient *m_http;
@@ -72,6 +73,7 @@ public:
         m_serverGraceHours = graceHours;
         m_minVersion = "";
         m_killSwitch = false;
+        m_nonceCounter = 0;
         
         m_log = new CLogger("License", LOG_INFO);
         m_http = new CHttpClient(m_apiUrl);
@@ -83,18 +85,35 @@ public:
     }
 
     string GenerateNonce() {
-        MathSrand(GetTickCount());
-        string nonce = "";
-        for(int i=0; i<16; i++) {
-            nonce += StringFormat("%02x", MathRand() % 256);
-        }
-        return nonce;
+       // Deliberately avoids MathSrand()/MathRand(): those share a single global PRNG
+       // with the trading logic (re-seeding it per call would corrupt EA randomness and
+       // make the nonce predictable, since GetTickCount() has millisecond resolution).
+       // SHA-256 over several independent runtime values plus a monotonic counter gives
+       // a collision-safe, non-repeating value without touching that shared state.
+       m_nonceCounter++;
+       string seed = IntegerToString(GetTickCount()) + "|" +
+                     IntegerToString(TimeLocal()) + "|" +
+                     IntegerToString(TimeGMT()) + "|" +
+                     IntegerToString(OrdersTotal()) + "|" +
+                     IntegerToString(OrdersHistoryTotal()) + "|" +
+                     IntegerToString(m_nonceCounter);
+
+       uchar seedBytes[], digest[];
+       CHmac::StringToBytes(seed, seedBytes);
+       CHmac::SHA256(seedBytes, digest);
+       ArrayResize(digest, 16); // 16 bytes -> 32 hex chars (protocol minimum is 12)
+       return CHmac::BytesToHex(digest);
     }
 
     LicenseStatus Validate() {
         long account = AccountInfoInteger(ACCOUNT_LOGIN);
         if(account <= 0) {
             m_log.Error("Invalid account number");
+            return LIC_INVALID;
+        }
+
+        if(StringLen(m_licenseKey) < 8 || m_licenseKey == "TRIAL") {
+            m_log.Error("License key not configured. Set InpLicenseKey in the EA inputs.");
             return LIC_INVALID;
         }
 
@@ -138,11 +157,29 @@ public:
         string resGraceHours = ExtractJSON(response, "grace_hours", false);
         string resNonce = ExtractJSON(response, "nonce", true);
         string resServerTime = ExtractJSON(response, "server_time", false);
+        string resSignature = ExtractJSON(response, "signature", true);
         string resKillSwitch = ExtractJSON(response, "kill_switch", false);
         string resMinVersion = ExtractJSON(response, "min_version", true);
         
         if(resNonce != nonce) {
             m_log.Error("Nonce mismatch. Possible replay attack.");
+            m_status = LIC_INVALID;
+            return m_status;
+        }
+        
+        if(resStatus == "" || resSignature == "") {
+            m_log.Error("Malformed license response (missing status or signature).");
+            m_status = LIC_INVALID;
+            return m_status;
+        }
+        
+        // Protocol v1: the server signs the reply with the license key, so an
+        // unverified body could be forged by anyone able to intercept the response
+        // (or by a tampered gateway). Rebuild the canonical message from the values
+        // as they actually appear on the wire and recompute the digest.
+        string resMessage = resStatus + "|" + resExpiresAt + "|" + resGraceHours + "|" + resNonce + "|" + resServerTime;
+        if(CHmac::ComputeHMAC(m_licenseKey, resMessage) != resSignature) {
+            m_log.Error("Response signature mismatch. The reply may have been tampered with.");
             m_status = LIC_INVALID;
             return m_status;
         }
@@ -155,6 +192,9 @@ public:
             m_killSwitch = (resKillSwitch == "true");
             m_minVersion = resMinVersion;
             m_log.Info("License validation successful.");
+        } else if(resStatus == "version_too_old") {
+            m_status = LIC_INVALID;
+            m_log.Error("EA version " + m_eaVersion + " is outdated. Minimum required: " + resMinVersion);
         } else {
             m_status = LIC_INVALID;
             m_log.Error("License invalid. Status: " + resStatus);

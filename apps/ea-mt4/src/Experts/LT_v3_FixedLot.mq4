@@ -6,6 +6,9 @@
 #property copyright "Bagus Alfiyan Yusuf"
 #property link      "https://github.com/Fiyanz/quant-ea-platform"
 #property version   "3.30"
+// Version reported to the license API. Must match #property version above,
+// otherwise min_version enforcement and per-release statistics are wrong.
+#define EA_VERSION    "3.30"
 #property description "Dedicated H1 Swing EA (MetaTrader 4) with Fixed Lot & Stepped Trailing"
 #property strict
 
@@ -100,7 +103,7 @@ int OnInit() {
       return INIT_FAILED;
    }
    
-   g_license = new CLicenseClient(InpApiUrl, InpLicenseKey, "3.00");
+   g_license = new CLicenseClient(InpApiUrl, InpLicenseKey, EA_VERSION);
    if(g_license.Validate() == LIC_INVALID) {
       Print("License Invalid!");
       return INIT_FAILED;

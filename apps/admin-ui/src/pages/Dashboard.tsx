@@ -1,8 +1,51 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import { formatWIB } from '../utils/date';
 import { Select } from '../components/Select';
+import { useApiResource } from '../hooks/useApiResource';
+
+/** Turn any thrown value into a message safe to show an operator. */
+function errorText(err: unknown, fallback: string): string {
+  return err instanceof ApiError ? err.message : fallback;
+}
+
+interface ReleaseSummary {
+  id: number;
+  version: string;
+  min_supported: string;
+  sha256_hash: string;
+  revoked: boolean;
+  created_at: string | null;
+  active_licenses_count: number;
+}
+
+interface ReleasesSummary {
+  total_releases: number;
+  releases: ReleaseSummary[];
+}
+
+interface TrendResponse {
+  range: string;
+  points: TrendPoint[];
+}
+
+interface AccountSummary {
+  id: number;
+  account_number: string;
+  broker_server: string;
+  account_type: string;
+  client_id: number;
+}
+
+interface DashboardBundle {
+  systemStatus: SystemStatus;
+  actionNeeded: ActionNeeded;
+  stats: StatsData;
+  trendPoints: TrendPoint[];
+  releasesSummary: ReleaseSummary[];
+  totalReleases: number;
+}
 
 interface SystemStatus {
   api: { status: string; version: string; framework: string };
@@ -12,40 +55,33 @@ interface SystemStatus {
   server_time_utc: string;
 }
 
+/** A tracked action item. All five detection conditions share this shape, which
+ *  is why the panel can render them uniformly instead of one block per type. */
+interface ActionItem {
+  id: number;
+  item_type: string;
+  item_key: string;
+  severity: 'critical' | 'warning' | 'info';
+  title: string;
+  detail: Record<string, unknown>;
+  status: 'open' | 'acknowledged' | 'resolved';
+  occurrence_count: number;
+  first_seen_at: string | null;
+  last_seen_at: string | null;
+  acknowledged_at: string | null;
+  acknowledged_by: number | null;
+  resolved_at: string | null;
+  resolved_by: number | null;
+}
+
 interface ActionNeeded {
   total_actions: number;
-  expiring_licenses: Array<{
-    id: number;
-    key: string;
-    account_number: string;
-    broker_server: string;
-    client_name: string;
-    expires_at: string;
-    days_left: number;
-  }>;
-  anomalies: Array<{
-    type: string;
-    account_number?: string;
-    client_name?: string;
-    ip_count?: number;
-    unique_ips?: string[];
-    count?: number;
-    message: string;
-  }>;
-  outdated_ea: Array<{
-    account_number: string;
-    broker_server: string;
-    ea_version: string;
-    attempts: number;
-    last_attempt: string;
-  }>;
-  unregistered_accounts: Array<{
-    account_number: string;
-    broker_server: string;
-    attempts: number;
-    last_ip: string;
-    last_attempt: string;
-  }>;
+  open_count: number;
+  acknowledged_count: number;
+  resolved_count: number;
+  open: ActionItem[];
+  acknowledged: ActionItem[];
+  resolved_recently: ActionItem[];
 }
 
 interface StatsData {
@@ -74,29 +110,195 @@ interface TrendPoint {
   total: number;
 }
 
-export function Dashboard() {
-  const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
-  const [actionNeeded, setActionNeeded] = useState<ActionNeeded | null>(null);
-  const [stats, setStats] = useState<StatsData | null>(null);
-  const [trendRange, setTrendRange] = useState<'24h' | '7d'>('24h');
-  const [trendPoints, setTrendPoints] = useState<TrendPoint[]>([]);
-  const [releasesSummary, setReleasesSummary] = useState<any[]>([]);
-  const [totalReleases, setTotalReleases] = useState(0);
+const SEVERITY_STYLE: Record<ActionItem['severity'], string> = {
+  critical: 'bg-red-600 text-white',
+  warning: 'bg-neutral-200 text-neutral-800',
+  info: 'bg-neutral-100 text-neutral-600 border border-neutral-200',
+};
 
+const SEVERITY_LABEL: Record<ActionItem['severity'], string> = {
+  critical: 'KRITIS',
+  warning: 'PERINGATAN',
+  info: 'INFO',
+};
+
+/** One human sentence describing the condition, built from the item's detail. */
+function describeItem(item: ActionItem): string {
+  const d = item.detail;
+  const str = (k: string) => (typeof d[k] === 'string' ? (d[k] as string) : '');
+  const num = (k: string) => (typeof d[k] === 'number' ? (d[k] as number) : 0);
+
+  switch (item.item_type) {
+    case 'license_expiring':
+      return `Berakhir ${num('days_left') === 0 ? 'hari ini' : `dalam ${num('days_left')} hari`} (${formatWIB(str('expires_at'), false)}).`;
+    case 'license_expired':
+      return `Kedaluwarsa ${num('days_expired')} hari lalu. Klien berhenti bisa trading.`;
+    case 'multi_ip':
+      return `Terdaftar dari ${num('ip_count')} IP: ${(d.unique_ips as string[])?.join(', ') ?? '-'}.`;
+    case 'ea_outdated':
+      return `EA v${str('ea_version')} di ${str('broker_server')} ditolak ${num('attempts')}x karena di bawah versi minimum.`;
+    case 'unregistered_account':
+      return `Mencoba validasi ${num('attempts')}x dari IP ${str('last_ip')}. Calon klien baru atau pemakaian tanpa izin.`;
+    default:
+      return item.item_key;
+  }
+}
+
+/** Where the operator should go to actually fix this. */
+function itemLink(item: ActionItem): { to: string; label: string } | null {
+  const number = typeof item.detail.account_number === 'string' ? item.detail.account_number : '';
+  switch (item.item_type) {
+    case 'license_expiring':
+      return { to: '/licenses', label: 'Perpanjang Lisensi →' };
+    case 'license_expired':
+      return { to: '/licenses', label: 'Buka Lisensi →' };
+    case 'multi_ip':
+      return { to: `/logs?account=${number}`, label: 'Investigasi Log →' };
+    case 'ea_outdated':
+      return { to: '/releases', label: 'Cek Rilis Minimum →' };
+    case 'unregistered_account':
+      return { to: '/accounts', label: 'Kelola Akun →' };
+    default:
+      return null;
+  }
+}
+
+interface RowProps {
+  item: ActionItem;
+  busy: boolean;
+  onAction: (itemId: number, action: 'acknowledge' | 'resolve' | 'reopen') => void;
+  onOnboard: (account: string, server: string) => void;
+  compact?: boolean;
+}
+
+function ActionItemRow({ item, busy, onAction, onOnboard, compact }: RowProps) {
+  const link = itemLink(item);
+  const account = typeof item.detail.account_number === 'string' ? item.detail.account_number : '';
+  const server = typeof item.detail.broker_server === 'string' ? item.detail.broker_server : '';
+
+  return (
+    <div
+      className={`flex flex-wrap items-center justify-between gap-3 text-xs rounded-lg border ${
+        compact ? 'p-2.5 border-neutral-100 bg-neutral-50/50' : 'p-3.5 border-neutral-200 bg-neutral-50'
+      } ${item.status === 'resolved' ? 'opacity-70' : ''}`}
+    >
+      <div className="space-y-0.5 min-w-0">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span
+            className={`px-1.5 py-0.5 font-mono text-[10px] rounded ${SEVERITY_STYLE[item.severity]}`}
+          >
+            {SEVERITY_LABEL[item.severity]}
+          </span>
+          <strong className="text-neutral-900">{item.title}</strong>
+          {item.occurrence_count > 1 && (
+            <span
+              className="px-1.5 py-0.5 font-mono text-[10px] rounded bg-neutral-200 text-neutral-700"
+              title="Berapa kali kondisi ini terdeteksi"
+            >
+              &times;{item.occurrence_count}
+            </span>
+          )}
+        </div>
+        <p className="text-neutral-600">{describeItem(item)}</p>
+        <p className="text-[11px] text-neutral-500 font-mono">
+          {item.status === 'resolved'
+            ? `Selesai ${item.resolved_at ? formatWIB(item.resolved_at, false) : '-'}`
+            : `Terakhir dilihat ${item.last_seen_at ? formatWIB(item.last_seen_at, false) : '-'}${
+                item.status === 'acknowledged' && item.acknowledged_at
+                  ? ` · diakui ${formatWIB(item.acknowledged_at, false)}`
+                  : ''
+              }`}
+        </p>
+      </div>
+
+      <div className="flex items-center gap-1.5 flex-wrap">
+        {item.status === 'open' && (
+          <button
+            disabled={busy}
+            onClick={() => onAction(item.id, 'acknowledge')}
+            className="px-2.5 py-1.5 bg-white border border-neutral-300 hover:border-neutral-900 text-neutral-800 font-medium rounded-lg transition-colors disabled:opacity-50"
+          >
+            Sudah Dicek
+          </button>
+        )}
+        {item.status !== 'resolved' && (
+          <button
+            disabled={busy}
+            onClick={() => onAction(item.id, 'resolve')}
+            className="px-2.5 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-white font-medium rounded-lg transition-colors disabled:opacity-50"
+          >
+            Tandai Selesai
+          </button>
+        )}
+        {item.status === 'resolved' && (
+          <button
+            disabled={busy}
+            onClick={() => onAction(item.id, 'reopen')}
+            className="px-2.5 py-1.5 bg-white border border-neutral-300 hover:border-neutral-900 text-neutral-800 font-medium rounded-lg transition-colors disabled:opacity-50"
+          >
+            Buka Lagi
+          </button>
+        )}
+        {item.item_type === 'unregistered_account' && item.status !== 'resolved' && (
+          <button
+            disabled={busy}
+            onClick={() => onOnboard(account, server)}
+            className="px-2.5 py-1.5 bg-white border border-neutral-300 hover:border-neutral-900 text-neutral-800 font-medium rounded-lg transition-colors disabled:opacity-50"
+          >
+            + Onboard Klien
+          </button>
+        )}
+        {link && item.status !== 'resolved' && (
+          <Link
+            to={link.to}
+            className="px-2.5 py-1.5 bg-white border border-neutral-300 hover:border-neutral-900 text-neutral-800 font-medium rounded-lg transition-colors"
+          >
+            {link.label}
+          </Link>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ActionItemGroup({
+  title,
+  count,
+  children,
+}: {
+  title: string;
+  count: number;
+  children: React.ReactNode;
+}) {
+  return (
+    <div>
+      <div className="flex items-center gap-2 mb-2.5">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-500">{title}</h3>
+        <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-neutral-200 text-neutral-700">
+          {count}
+        </span>
+      </div>
+      <div className="space-y-2">{children}</div>
+    </div>
+  );
+}
+
+export function Dashboard() {
+  const [trendRange, setTrendRange] = useState<'24h' | '7d'>('24h');
   const [onlyRejected, setOnlyRejected] = useState(false);
-  const [loading, setLoading] = useState(true);
 
   // Quick Action Modals
   const [showOnboardModal, setShowOnboardModal] = useState(false);
   const [showIssueModal, setShowIssueModal] = useState(false);
-  const [accountsList, setAccountsList] = useState<any[]>([]);
 
   // Onboard form state
+  // Broker is chosen by the client, so this stays empty: pre-filling a name
+  // silently nudged operators toward a broker that is no longer privileged.
   const [onboardData, setOnboardData] = useState({
     name: '',
     contact: '',
     account_number: '',
-    broker_server: 'ValburyAsia-Live',
+    broker_server: '',
     account_type: 'real',
     issue_license: true,
     duration_type: 'monthly',
@@ -116,40 +318,69 @@ export function Dashboard() {
   const [issueError, setIssueError] = useState<string | null>(null);
   const [issueSubmitting, setIssueSubmitting] = useState(false);
 
-  const loadAllData = async () => {
-    try {
-      setLoading(true);
+  /**
+   * The dashboard is five endpoints that always change together, so they are
+   * fetched as one unit. The signal is forwarded to every request, which fixes
+   * the previous race: changing the range quickly could let an older response
+   * land last and overwrite the newer one.
+   */
+  const dashboard = useApiResource<DashboardBundle>(
+    async (signal) => {
       const [statusRes, actionRes, statsRes, trendRes, relRes] = await Promise.all([
-        api.get<SystemStatus>('/admin/dashboard/system-status'),
-        api.get<ActionNeeded>('/admin/dashboard/action-needed'),
-        api.get<StatsData>('/admin/dashboard/stats'),
-        api.get<any>(`/admin/dashboard/trend?range=${trendRange}`),
-        api.get<any>('/admin/dashboard/releases-summary'),
+        api.get<SystemStatus>('/admin/dashboard/system-status', { signal }),
+        api.get<ActionNeeded>('/admin/dashboard/action-needed', { signal }),
+        api.get<StatsData>('/admin/dashboard/stats', { signal }),
+        api.get<TrendResponse>('/admin/dashboard/trend', { signal, query: { range: trendRange } }),
+        api.get<ReleasesSummary>('/admin/dashboard/releases-summary', { signal }),
       ]);
+      return {
+        systemStatus: statusRes,
+        actionNeeded: actionRes,
+        stats: statsRes,
+        trendPoints: trendRes.points ?? [],
+        releasesSummary: relRes.releases ?? [],
+        totalReleases: relRes.total_releases ?? 0,
+      };
+    },
+    [trendRange],
+  );
 
-      setSystemStatus(statusRes);
-      setActionNeeded(actionRes);
-      setStats(statsRes);
-      setTrendPoints(trendRes?.points || []);
-      setReleasesSummary(relRes?.releases || []);
-      setTotalReleases(relRes?.total_releases || 0);
-    } catch (err) {
-      console.error('Failed to load dashboard data', err);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const systemStatus = dashboard.data?.systemStatus ?? null;
+  const actionNeeded = dashboard.data?.actionNeeded ?? null;
+  const openItems = actionNeeded?.open ?? [];
+  const acknowledgedItems = actionNeeded?.acknowledged ?? [];
+  const resolvedItems = actionNeeded?.resolved_recently ?? [];
+  const stats = dashboard.data?.stats ?? null;
+  const trendPoints = dashboard.data?.trendPoints ?? [];
+  const releasesSummary = dashboard.data?.releasesSummary ?? [];
+  const totalReleases = dashboard.data?.totalReleases ?? 0;
+  const loading = dashboard.loading;
 
-  useEffect(() => {
-    loadAllData();
-  }, [trendRange]);
+  const loadAllData = dashboard.reload;
 
-  const fetchAccounts = async () => {
+  const accounts = useApiResource<AccountSummary[]>((signal) =>
+    api.get<AccountSummary[]>('/admin/accounts', { signal }),
+  );
+  const accountsList = accounts.data ?? [];
+
+  /**
+   * Move an action item through its lifecycle. The row is only removed from the
+   * open list once the server confirms -- previously the panel recomputed from
+   * rolling windows, so a handled item silently vanished with no record.
+   */
+  const [busyItem, setBusyItem] = useState<number | null>(null);
+  const [actionItemError, setActionItemError] = useState<string | null>(null);
+
+  const handleItemAction = async (itemId: number, action: 'acknowledge' | 'resolve' | 'reopen') => {
+    setBusyItem(itemId);
+    setActionItemError(null);
     try {
-      const data = await api.get<any[]>('/admin/accounts');
-      setAccountsList(data || []);
+      await api.post(`/admin/action-items/${itemId}/${action}`);
+      loadAllData();
     } catch (err) {
-      console.error(err);
+      setActionItemError(errorText(err, 'Gagal menyimpan status action item.'));
+    } finally {
+      setBusyItem(null);
     }
   };
 
@@ -159,7 +390,7 @@ export function Dashboard() {
       name: '',
       contact: '',
       account_number: prefillAcc,
-      broker_server: prefillServer || 'ValburyAsia-Live',
+      broker_server: prefillServer,
       account_type: 'real',
       issue_license: true,
       duration_type: 'monthly',
@@ -170,7 +401,7 @@ export function Dashboard() {
 
   const handleOpenIssue = () => {
     setIssueError(null);
-    fetchAccounts();
+    accounts.reload();
     setShowIssueModal(true);
   };
 
@@ -184,8 +415,8 @@ export function Dashboard() {
       setActionSuccessMsg(`Klien '${onboardData.name}' dan Akun ${onboardData.account_number} berhasil didaftarkan!`);
       setTimeout(() => setActionSuccessMsg(null), 4000);
       loadAllData();
-    } catch (err: any) {
-      setOnboardError(err.message || 'Gagal mendaftarkan klien. Silakan periksa kembali data yang dimasukkan.');
+    } catch (err) {
+      setOnboardError(errorText(err, 'Gagal mendaftarkan klien. Silakan periksa kembali data yang dimasukkan.'));
     } finally {
       setOnboardSubmitting(false);
     }
@@ -206,8 +437,8 @@ export function Dashboard() {
       setActionSuccessMsg('License key baru berhasil diterbitkan!');
       setTimeout(() => setActionSuccessMsg(null), 4000);
       loadAllData();
-    } catch (err: any) {
-      setIssueError(err.message || 'Gagal menerbitkan lisensi.');
+    } catch (err) {
+      setIssueError(errorText(err, 'Gagal menerbitkan lisensi.'));
     } finally {
       setIssueSubmitting(false);
     }
@@ -323,142 +554,86 @@ export function Dashboard() {
             </h2>
             <span
               className={`px-2 py-0.5 rounded-full text-xs font-mono font-bold ${
-                (actionNeeded?.total_actions || 0) > 0
+                (actionNeeded?.open_count || 0) > 0
                   ? 'bg-neutral-900 text-white'
                   : 'bg-neutral-100 text-neutral-600 border border-neutral-200'
               }`}
             >
-              {actionNeeded?.total_actions || 0}
+              {actionNeeded?.open_count || 0}
             </span>
+            {(actionNeeded?.acknowledged_count || 0) > 0 && (
+              <span className="px-2 py-0.5 rounded-full text-xs font-mono font-bold bg-neutral-200 text-neutral-700">
+                {actionNeeded?.acknowledged_count} ditangani
+              </span>
+            )}
           </div>
           <span className="text-[11px] font-mono text-neutral-400">
-            Realtime Threat & Expiry Monitor
+            Realtime Threat &amp; Expiry Monitor
           </span>
         </div>
 
+        {actionItemError && (
+          <div className="mb-3 p-2.5 border border-red-300 bg-red-50 rounded-lg text-xs text-red-800">
+            {actionItemError}
+          </div>
+        )}
+
         {actionNeeded && actionNeeded.total_actions > 0 ? (
-          <div className="space-y-3">
-            {/* A. Expiring Licenses */}
-            {actionNeeded.expiring_licenses.map((lic) => (
-              <div
-                key={`exp-${lic.id}`}
-                className="p-3.5 border border-neutral-200 rounded-lg bg-neutral-50 flex flex-wrap items-center justify-between gap-3 text-xs"
-              >
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2">
-                    <span className="px-1.5 py-0.5 bg-neutral-200 text-neutral-800 font-mono text-[10px] rounded">
-                      SEGERA HABIS
-                    </span>
-                    <strong className="text-neutral-900">{lic.client_name}</strong>
-                    <span className="font-mono text-neutral-500">(Akun: {lic.account_number})</span>
-                  </div>
-                  <p className="text-neutral-600">
-                    Lisensi <code className="font-mono text-neutral-800">{lic.key}</code> akan berakhir dalam{' '}
-                    <strong>{lic.days_left === 0 ? 'hari ini' : `${lic.days_left} hari lagi`}</strong> ({formatWIB(lic.expires_at, false)}).
-                  </p>
-                </div>
-                <Link
-                  to="/licenses"
-                  className="px-3 py-1.5 bg-white border border-neutral-300 hover:border-neutral-900 text-neutral-800 font-medium rounded-lg transition-colors text-xs inline-flex items-center gap-1"
-                >
-                  Perpanjang Lisensi →
-                </Link>
-              </div>
+          <div className="space-y-5">
+            {openItems.map((item) => (
+              <ActionItemRow
+                key={item.id}
+                item={item}
+                busy={busyItem === item.id}
+                onAction={handleItemAction}
+                onOnboard={handleOpenOnboard}
+              />
             ))}
-
-            {/* B. Anomalies */}
-            {actionNeeded.anomalies.map((ano, idx) => (
-              <div
-                key={`ano-${idx}`}
-                className="p-3.5 border border-neutral-900 rounded-lg bg-white flex flex-wrap items-center justify-between gap-3 text-xs"
-              >
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2">
-                    <span className="px-1.5 py-0.5 bg-neutral-900 text-white font-mono text-[10px] rounded">
-                      ANOMALI DETEKSI
-                    </span>
-                    <strong className="text-neutral-900">
-                      {ano.type === 'multi_ip' ? 'Banyak IP dalam 24 Jam' : 'Lonjakan Penolakan'}
-                    </strong>
-                  </div>
-                  <p className="text-neutral-700">{ano.message}</p>
-                  {ano.unique_ips && (
-                    <p className="font-mono text-[11px] text-neutral-500">
-                      IP Terlibat: {ano.unique_ips.join(', ')}
-                    </p>
-                  )}
-                </div>
-                <Link
-                  to={ano.account_number ? `/logs?account=${ano.account_number}` : '/logs?result=rejected'}
-                  className="px-3 py-1.5 bg-neutral-900 text-white hover:bg-neutral-800 font-medium rounded-lg transition-colors text-xs inline-flex items-center gap-1"
-                >
-                  Investigasi Log →
-                </Link>
-              </div>
-            ))}
-
-            {/* C. Outdated EA Version attempting validation */}
-            {actionNeeded.outdated_ea.map((out, idx) => (
-              <div
-                key={`out-${idx}`}
-                className="p-3.5 border border-neutral-200 rounded-lg bg-neutral-50 flex flex-wrap items-center justify-between gap-3 text-xs"
-              >
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2">
-                    <span className="px-1.5 py-0.5 bg-neutral-200 text-neutral-800 font-mono text-[10px] rounded">
-                      VERSI USANG
-                    </span>
-                    <strong className="text-neutral-900">Akun {out.account_number}</strong>
-                    <span className="text-neutral-500">({out.broker_server})</span>
-                  </div>
-                  <p className="text-neutral-600">
-                    Masih menggunakan EA versi <strong className="font-mono text-neutral-900">v{out.ea_version}</strong> yang berada di bawah syarat minimum ({out.attempts}x percobaan).
-                  </p>
-                </div>
-                <Link
-                  to="/releases"
-                  className="px-3 py-1.5 bg-white border border-neutral-300 hover:border-neutral-900 text-neutral-800 font-medium rounded-lg transition-colors text-xs inline-flex items-center gap-1"
-                >
-                  Cek Rilis Minimum →
-                </Link>
-              </div>
-            ))}
-
-            {/* D. Unregistered Accounts Repeatedly Validating */}
-            {actionNeeded.unregistered_accounts.map((unreg, idx) => (
-              <div
-                key={`unreg-${idx}`}
-                className="p-3.5 border border-neutral-200 rounded-lg bg-neutral-50 flex flex-wrap items-center justify-between gap-3 text-xs"
-              >
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2">
-                    <span className="px-1.5 py-0.5 bg-neutral-200 text-neutral-800 font-mono text-[10px] rounded">
-                      AKUN TAK TERDAFTAR
-                    </span>
-                    <strong className="text-neutral-900">Nomor Akun: {unreg.account_number}</strong>
-                    <span className="text-neutral-500">Server: {unreg.broker_server}</span>
-                  </div>
-                  <p className="text-neutral-600">
-                    Mencoba validasi berulang kali (<strong>{unreg.attempts}x</strong>) dari IP{' '}
-                    <code className="font-mono text-neutral-800">{unreg.last_ip}</code>. Calon klien baru atau pemakaian tanpa izin.
-                  </p>
-                </div>
-                <button
-                  onClick={() => handleOpenOnboard(unreg.account_number, unreg.broker_server)}
-                  className="px-3 py-1.5 bg-neutral-900 text-white hover:bg-neutral-800 font-semibold rounded-lg transition-colors text-xs inline-flex items-center gap-1"
-                >
-                  + Onboard Klien Ini
-                </button>
-              </div>
-            ))}
+            {acknowledgedItems.length > 0 && (
+              <ActionItemGroup title="Sedang Ditangani" count={acknowledgedItems.length}>
+                {acknowledgedItems.map((item) => (
+                  <ActionItemRow
+                    key={item.id}
+                    item={item}
+                    busy={busyItem === item.id}
+                    onAction={handleItemAction}
+                    onOnboard={handleOpenOnboard}
+                  />
+                ))}
+              </ActionItemGroup>
+            )}
           </div>
         ) : (
           <div className="p-6 border border-neutral-100 rounded-lg bg-neutral-50/50 text-center text-xs text-neutral-500 font-mono">
-            ✓ Seluruh parameter operasional normal. Tidak ada lisensi kritis atau anomali keamanan saat ini.
+            &check; Seluruh parameter operasional normal. Tidak ada lisensi kritis atau anomali keamanan saat ini.
+          </div>
+        )}
+
+        {resolvedItems.length > 0 && (
+          <div className="mt-5 pt-4 border-t border-neutral-100">
+            <div className="flex items-center gap-2 mb-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-500">
+                Selesai Terbaru
+              </h3>
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-neutral-100 text-neutral-600 border border-neutral-200">
+                {resolvedItems.length}
+              </span>
+            </div>
+            <div className="space-y-2">
+              {resolvedItems.map((item) => (
+                <ActionItemRow
+                  key={item.id}
+                  item={item}
+                  busy={busyItem === item.id}
+                  onAction={handleItemAction}
+                  onOnboard={handleOpenOnboard}
+                  compact
+                />
+              ))}
+            </div>
           </div>
         )}
       </div>
-
       {/* ========================================================================= */}
       {/* 3. EMPAT STAT INTI */}
       {/* ========================================================================= */}
@@ -839,7 +1014,7 @@ export function Dashboard() {
                   <input
                     type="text"
                     required
-                    placeholder="e.g. ValburyAsia-Live"
+                    placeholder="e.g. BrokerServer-Live01 (copy from MT4/MT5)"
                     className="w-full px-3 py-2 border border-neutral-300 rounded-lg font-mono text-neutral-900 focus:outline-none focus:border-neutral-900"
                     value={onboardData.broker_server}
                     onChange={(e) => {

@@ -12,16 +12,47 @@ class CRiskManager {
 public:
     double CalcLotSize(string symbol, double slDistPoints, double riskPercent) {
         double balance = AccountInfoDouble(ACCOUNT_BALANCE);
+        double freeMargin = AccountInfoDouble(ACCOUNT_MARGIN_FREE);
         double riskAmount = balance * (riskPercent / 100.0);
         double tickValue = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_VALUE);
         double tickSize = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_SIZE);
-        
-        if(tickSize == 0 || tickValue == 0 || slDistPoints == 0) return SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
-        
-        double pointsPerTick = tickSize / Point();
-        double lotSize = riskAmount / ((slDistPoints / pointsPerTick) * tickValue);
-        
-        return CalcFixedLot(symbol, lotSize);
+        double point = Point();
+        double stepLot = SymbolInfoDouble(symbol, SYMBOL_VOLUME_STEP);
+
+        // Point() is 0 on some feeds/offline quotes. Dividing by it produced
+        // DBL_MAX lot sizes that CalcFixedLot then clamped to SYMBOL_VOLUME_MAX,
+        // i.e. the risk cap silently became "maximum position".
+        if(tickSize == 0 || tickValue == 0 || slDistPoints == 0 || point == 0) {
+            Print("CalcLotSize: symbol data unavailable (", symbol, "), falling back to min lot.");
+            return SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
+        }
+        if(riskPercent <= 0 || riskAmount <= 0) return 0.0;
+
+        // Points covered by one tick. Named for what it is: the old name
+        // ("pointsPerTick") read as the inverse of what it actually holds.
+        double pointsPerTick = tickSize / point;
+        if(pointsPerTick <= 0) return SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
+
+        double ticksToStop = slDistPoints / pointsPerTick;
+        double lossPerLot = ticksToStop * tickValue;
+        if(lossPerLot <= 0) return SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
+
+        double lotSize = CalcFixedLot(symbol, riskAmount / lossPerLot);
+
+        // Never size a position the account cannot actually open.
+        double marginRequired = 0.0;
+        if(OrderCalcMargin(ORDER_TYPE_BUY, symbol, lotSize,
+                           SymbolInfoDouble(symbol, SYMBOL_ASK), 0.0,
+                           0.0, 0.0, SYMBOL_CALC_MODE_FOREX)) {
+            marginRequired = AccountFreeMarginCheck(symbol, ORDER_TYPE_BUY, lotSize);
+            if(marginRequired < 0) {
+                Print("CalcLotSize: insufficient free margin, reducing lot size.");
+                lotSize = CalcFixedLot(symbol, lotSize * (freeMargin / -marginRequired) * 0.9);
+            }
+        }
+
+        if(stepLot > 0 && lotSize > 0) lotSize = MathFloor(lotSize / stepLot) * stepLot;
+        return lotSize;
     }
 
     double CalcFixedLot(string symbol, double lotSize) {

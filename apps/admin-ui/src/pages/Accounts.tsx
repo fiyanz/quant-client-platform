@@ -13,7 +13,6 @@ export function Accounts() {
     client_id: '',
   });
   const [filterClient, setFilterClient] = useState('');
-  const [filterVerified, setFilterVerified] = useState('all');
   const [loading, setLoading] = useState(true);
   const [modalError, setModalError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -21,7 +20,7 @@ export function Accounts() {
   useEffect(() => {
     fetchAccounts();
     fetchClients();
-  }, [filterClient, filterVerified]);
+  }, [filterClient]);
 
   const fetchAccounts = async () => {
     try {
@@ -29,9 +28,6 @@ export function Accounts() {
       let url = '/admin/accounts';
       const params = new URLSearchParams();
       if (filterClient) params.append('client_id', filterClient);
-      if (filterVerified !== 'all') {
-        params.append('ib_verified', filterVerified === 'true' ? 'true' : 'false');
-      }
       if (params.toString()) url += `?${params.toString()}`;
       const data = await api.get<any[]>(url);
       setAccounts(data || []);
@@ -61,7 +57,6 @@ export function Accounts() {
         broker_server: formData.broker_server,
         account_type: formData.account_type,
         client_id: parseInt(formData.client_id, 10),
-        ib_verified: false,
       });
       setShowModal(false);
       setFormData({ account_number: '', broker_server: '', account_type: 'real', client_id: '' });
@@ -70,15 +65,6 @@ export function Accounts() {
       setModalError(err.message || 'Gagal menambahkan akun.');
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const toggleVerified = async (id: number, currentStatus: boolean) => {
-    try {
-      await api.put(`/admin/accounts/${id}`, { ib_verified: !currentStatus });
-      fetchAccounts();
-    } catch (err) {
-      console.error(err);
     }
   };
 
@@ -100,7 +86,7 @@ export function Accounts() {
         <div>
           <h1 className="text-xl font-bold tracking-tight text-neutral-900">Trading Accounts</h1>
           <p className="text-xs text-neutral-500 mt-0.5">
-            MetaTrader 4 accounts bounded to clients and Introducing Broker network
+            MetaTrader 4 / 5 accounts mapped to clients. Any broker is accepted.
           </p>
         </div>
         <button
@@ -136,22 +122,6 @@ export function Accounts() {
             />
           </div>
         </div>
-
-        <div className="flex items-center gap-2">
-          <span className="font-semibold text-neutral-700 shrink-0">IB Verification:</span>
-          <div className="w-52">
-            <Select
-              size="sm"
-              value={filterVerified}
-              onChange={(val) => setFilterVerified(val)}
-              options={[
-                { value: 'all', label: 'All Status' },
-                { value: 'true', label: 'Verified (Under IB)', badge: 'IB' },
-                { value: 'false', label: 'Pending Verification', badge: 'PENDING' },
-              ]}
-            />
-          </div>
-        </div>
       </div>
 
       {/* Main Table Card */}
@@ -163,7 +133,6 @@ export function Accounts() {
                 <th className="px-5 py-3.5">Account #</th>
                 <th className="px-5 py-3.5">Broker Server</th>
                 <th className="px-5 py-3.5">Type</th>
-                <th className="px-5 py-3.5">IB Status</th>
                 <th className="px-5 py-3.5">Client ID</th>
                 <th className="px-5 py-3.5">Created</th>
                 <th className="px-5 py-3.5 text-right">Actions</th>
@@ -172,7 +141,7 @@ export function Accounts() {
             <tbody className="divide-y divide-neutral-100 text-neutral-800">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="px-5 py-8 text-center text-neutral-400 font-mono">
+                  <td colSpan={6} className="px-5 py-8 text-center text-neutral-400 font-mono">
                     Loading accounts...
                   </td>
                 </tr>
@@ -187,23 +156,6 @@ export function Accounts() {
                       <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium border border-neutral-300 bg-neutral-50 text-neutral-700 uppercase">
                         {acc.account_type}
                       </span>
-                    </td>
-                    <td className="px-5 py-3.5">
-                      <button
-                        onClick={() => toggleVerified(acc.id, acc.ib_verified)}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
-                          acc.ib_verified
-                            ? 'border-neutral-900 bg-neutral-900 text-white'
-                            : 'border-neutral-300 bg-white hover:border-neutral-900 text-neutral-700'
-                        }`}
-                      >
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full ${
-                            acc.ib_verified ? 'bg-white' : 'bg-neutral-400'
-                          }`}
-                        />
-                        {acc.ib_verified ? 'Verified IB' : 'Pending (Click to Verify)'}
-                      </button>
                     </td>
                     <td className="px-5 py-3.5 font-mono text-neutral-500">#{acc.client_id}</td>
                     <td className="px-5 py-3.5 text-neutral-500 font-mono">
@@ -221,7 +173,7 @@ export function Accounts() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan={7} className="px-5 py-10 text-center text-neutral-400 font-mono">
+                  <td colSpan={6} className="px-5 py-10 text-center text-neutral-400 font-mono">
                     No trading accounts found. Register a new account to begin.
                   </td>
                 </tr>
@@ -309,7 +261,7 @@ export function Accounts() {
                 <input
                   type="text"
                   required
-                  placeholder="e.g. ValburyAsia-Live / ICMarkets-Live01"
+                  placeholder="e.g. BrokerServer-Live01 (copy from MT4/MT5)"
                   className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 focus:outline-none focus:border-neutral-900 font-mono"
                   value={formData.broker_server}
                   onChange={(e) => {
