@@ -24,12 +24,16 @@ from app.models.models import (
     AuditLog,
     Client,
     License,
+    ValidationLog,
 )
 from app.services import action_detector, action_items
 
 ADMIN_USERNAME = "actionadmin"
 ADMIN_PASSWORD = "a-long-enough-password"
 SERVER = "ICMarkets-Live08"
+# Distinct from every other account number the suite uses, so the cleanup below
+# can delete exactly these rows and never disturb another module's counts.
+UNREGISTERED_ACCOUNT = "90007777"
 
 
 @pytest.fixture(autouse=True)
@@ -44,6 +48,11 @@ async def _clean_action_items(db_session):
     await db_session.execute(delete(License))
     await db_session.execute(delete(Account))
     await db_session.execute(delete(Client))
+    # validation_logs has no FK to accounts (account_number is a plain string) and
+    # other modules count these rows, so delete by account number only.
+    await db_session.execute(
+        delete(ValidationLog).where(ValidationLog.account_number == UNREGISTERED_ACCOUNT)
+    )
     # Audit rows first: acknowledge/resolve write one, and audit_logs.admin_id is
     # a real foreign key to admin_users.
     await db_session.execute(delete(AuditLog))
@@ -54,6 +63,9 @@ async def _clean_action_items(db_session):
     yield
     await db_session.execute(delete(ActionItem))
     await db_session.execute(delete(AuditLog))
+    await db_session.execute(
+        delete(ValidationLog).where(ValidationLog.account_number == UNREGISTERED_ACCOUNT)
+    )
     await db_session.execute(
         delete(AdminUser).where(AdminUser.username == ADMIN_USERNAME)
     )
@@ -134,6 +146,58 @@ async def test_redetection_does_not_duplicate_it_bumps_the_count(db_session):
     assert second["opened"] == 0
     assert second["refreshed"] >= 1
     assert rows[0].occurrence_count == 2
+
+# ---------------------------------------------------------------------------
+# The unregistered-account detector had no coverage at all before this, which is
+# why its missing time window went unnoticed for so long.
+# ---------------------------------------------------------------------------
+async def _make_unregistered_rejections(db_session, hours_ago: int) -> None:
+    """Two rows, mimicking the retry the EA fires straight after a rejection."""
+    when = utcnow() - timedelta(hours=hours_ago)
+    for _ in range(2):
+        db_session.add(
+            ValidationLog(
+                timestamp=when,
+                account_number=UNREGISTERED_ACCOUNT,
+                broker_server=SERVER,
+                client_ip="203.0.113.9",
+                ea_version="3.2",
+                result="rejected",
+                rejection_reason=action_detector.REASON_ACCOUNT_UNKNOWN,
+            )
+        )
+    await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_stale_unregistered_rejection_does_not_raise_an_item(db_session):
+    """A logged rejection stops nagging once it falls outside the window.
+
+    Without the window the detector asked "was this account EVER rejected as
+    unregistered?", and because validation_logs is never pruned the answer stayed
+    yes forever. The item could therefore never auto-resolve and came back every
+    time an operator marked it done -- even though the account had since been
+    registered and there was nothing left to do.
+    """
+    await _make_unregistered_rejections(db_session, hours_ago=48)
+
+    detected = await action_detector.detect(db_session)
+    assert not [
+        d for d in detected if d.item_type == ActionItemType.UNREGISTERED_ACCOUNT
+    ], "a two-day-old rejection must not keep raising an action item"
+
+
+@pytest.mark.asyncio
+async def test_recent_unregistered_rejection_still_raises_an_item(db_session):
+    """The window narrows the detector; it must not silence it."""
+    await _make_unregistered_rejections(db_session, hours_ago=1)
+
+    detected = await action_detector.detect(db_session)
+    match = [d for d in detected if d.item_type == ActionItemType.UNREGISTERED_ACCOUNT]
+    assert len(match) == 1
+    assert match[0].item_key == f"unregistered:{UNREGISTERED_ACCOUNT}@{SERVER}"
+
+
 
 
 # ---------------------------------------------------------------------------

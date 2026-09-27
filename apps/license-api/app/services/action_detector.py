@@ -24,6 +24,10 @@ from app.services.action_items import Detected
 
 EXPIRING_WINDOW_DAYS = 7
 EXPIRED_WINDOW_DAYS = 7
+# How long a logged anomaly keeps an action item alive. Shared by every detector
+# that reads validation_logs (multi-IP, outdated EA, unregistered account): the
+# rows themselves never expire, so without a window the condition would stay true
+# forever and the item could never auto-resolve.
 ANOMALY_WINDOW_HOURS = 24
 UNREGISTERED_MIN_ATTEMPTS = 2
 
@@ -221,6 +225,14 @@ async def _detect_outdated_ea(session: AsyncSession) -> list[Detected]:
 
 
 async def _detect_unregistered(session: AsyncSession) -> list[Detected]:
+    # Bounded, like the other two detectors that read validation_logs. Without the
+    # timestamp filter this asked "was this account EVER rejected as unregistered?"
+    # -- and since validation_logs is never pruned the answer stayed yes forever.
+    # The item therefore could not auto-resolve and reappeared every time it was
+    # marked done, even after the account had been registered. That is exactly how
+    # a single rejection from days ago kept nagging: the retry the EA fires right
+    # after a failure also satisfied UNREGISTERED_MIN_ATTEMPTS on its own.
+    since = utcnow() - timedelta(hours=ANOMALY_WINDOW_HOURS)
     rows = (
         await session.execute(
             select(
@@ -230,7 +242,10 @@ async def _detect_unregistered(session: AsyncSession) -> list[Detected]:
                 func.max(ValidationLog.client_ip).label("last_ip"),
                 func.max(ValidationLog.timestamp).label("last_attempt"),
             )
-            .where(ValidationLog.rejection_reason == REASON_ACCOUNT_UNKNOWN)
+            .where(
+                ValidationLog.rejection_reason == REASON_ACCOUNT_UNKNOWN,
+                ValidationLog.timestamp >= since,
+            )
             .group_by(ValidationLog.account_number, ValidationLog.broker_server)
             .having(func.count(ValidationLog.id) >= UNREGISTERED_MIN_ATTEMPTS)
         )
