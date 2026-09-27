@@ -101,6 +101,24 @@ docker compose -f docker-compose.prod.yml --env-file .env.production \
 Kalau itu menjawab `{"status":"ok"}`, nginx sudah melayani dan yang tersisa
 hanya registrasi hostname di Cloudflare.
 
+## Alias (sangat disarankan)
+
+`docker compose` hanya membaca `.env` sebagai default, tidak pernah
+`.env.production`. Karena itu setiap perintah butuh `--env-file`, dan tanpa itu
+guard `:?` berhenti dengan pesan password kosong yang terlihat seperti stack
+rusak — bukan seperti flag yang lupa.
+
+Daripada mengetik panjang itu setiap kali, taruh di `~/.bashrc` (isi lengkap di
+`deploy/compose-alias.sh`):
+
+```bash
+dcprod() {
+  docker compose -f docker-compose.prod.yml --env-file .env.production "$@"
+}
+```
+
+Lalu `source ~/.bashrc` dan pakai `dcprod logs db` di mana saja di folder ini.
+
 ## Deploy pertama
 
 Image ditarik dari Docker Hub, bukan dibangun di server. Yang disalin ke VPS
