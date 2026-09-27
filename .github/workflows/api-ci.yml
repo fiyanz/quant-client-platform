@@ -97,17 +97,24 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      # build-push-action uses buildx, but the builder it picks up is not
+      # declared anywhere, which makes the cache behaviour harder to reason
+      # about. Naming it explicitly keeps this job self-explanatory.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
       - name: Derive image tag
         id: meta
-        uses: docker/metadata-action@v5
-        with:
-          # Replace with your own Docker Hub namespace if it is not `fiyanz`.
-          images: fiyanz/ea-license-api
-          # `latest` only moves on the default branch; the SHA tag is what you
-          # pin in .env.production when you need to roll back to a known build.
-          tags: |
-            type=sha,format=short
-            type=raw,value=latest,enable={{is_default_branch}}
+        env:
+          # Repository names must be lowercase, so the namespace is normalised
+          # rather than trusted verbatim.
+          DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          {
+            echo "namespace=$(echo "$DOCKERHUB_USER" | tr '[:upper:]' '[:lower:]')"
+            echo "sha=${GITHUB_SHA::7}"
+            echo "default=${{ github.ref == 'refs/heads/main' }}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Build and push
         uses: docker/build-push-action@v6
@@ -118,7 +125,10 @@ jobs:
           # Single platform: this VPS is amd64. An arm64 host would fail at
           # runtime with exec format error, not at pull time.
           platforms: linux/amd64
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          # The namespace comes from the same secret the login used, so the two
+          # cannot drift apart the way a hardcoded prefix can.
+          tags: |
+            ${{ steps.meta.outputs.namespace }}/ea-license-api:${{ steps.meta.outputs.sha }}
+            ${{ steps.meta.outputs.namespace }}/ea-license-api:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
