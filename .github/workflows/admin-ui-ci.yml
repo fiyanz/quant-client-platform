@@ -1,10 +1,20 @@
 name: Admin UI CI
 on:
   push:
-    paths: ['apps/admin-ui/**']
+    paths:
+      - 'apps/admin-ui/**'
+      # Editing a workflow does not trigger it otherwise, so a fix to the
+      # pipeline stays invisible until unrelated code changes.
+      - '.github/workflows/admin-ui-ci.yml'
     branches: [main]
   pull_request:
-    paths: ['apps/admin-ui/**']
+    paths:
+      - 'apps/admin-ui/**'
+      - '.github/workflows/admin-ui-ci.yml'
+  # Lets the image be built on demand from the Actions tab. Needed for the first
+  # Docker Hub push: no commit has touched apps/admin-ui/, so nothing would
+  # otherwise trigger the build.
+  workflow_dispatch:
 
 jobs:
   build:

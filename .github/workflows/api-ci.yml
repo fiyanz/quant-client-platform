@@ -1,10 +1,29 @@
 name: License API CI
 on:
   push:
-    paths: ['apps/license-api/**', 'docs/protocol/**']
+    paths:
+      - 'apps/license-api/**'
+      - 'docs/protocol/**'
+      # The production stack builds this image, so a change to it has to be able
+      # to rebuild it. Left out of this list, a commit touching only deploy/ or
+      # docker/ is silently skipped and no image is ever pushed.
+      - 'docker/**'
+      - 'deploy/**'
+      # Editing a workflow does not trigger it otherwise, which makes fixes to
+      # the pipeline itself invisible until something else changes.
+      - '.github/workflows/api-ci.yml'
     branches: [main]
   pull_request:
-    paths: ['apps/license-api/**', 'docs/protocol/**']
+    paths:
+      - 'apps/license-api/**'
+      - 'docs/protocol/**'
+      - 'docker/**'
+      - 'deploy/**'
+      - '.github/workflows/api-ci.yml'
+  # Lets the image be rebuilt on demand from the Actions tab, without needing a
+  # commit that happens to touch a watched path. This is how the first push to
+  # Docker Hub happens, since no commit yet touches apps/license-api/.
+  workflow_dispatch:
 
 jobs:
   test:
