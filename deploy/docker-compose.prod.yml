@@ -1,0 +1,115 @@
+# Production stack for the VPS.
+#
+# Differences from docker-compose.yml at the repo root, all deliberate:
+#
+#   1. `image:` instead of `build:`. The server never holds the source tree; it
+#      pulls prebuilt images pushed by CI. That is what the `TAG` pin in
+#      .env.production is for.
+#   2. No `ports:` anywhere. The gateway is reached only through the shared
+#      `cloudflare_net`, so nothing in this stack is exposed to the public
+#      internet. Do not add a ports: block to reach the admin UI over SSH --
+#      that would undo the point of the tunnel.
+#   3. The database stays unexposed, for the same reason it does at the root.
+name: ea-license-platform
+
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: ea-license-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-postgres}
+      # `:?` with no default: `docker compose up` fails immediately when the
+      # secret is unset instead of booting with a guessable password.
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env.production}
+      POSTGRES_DB: ${DB_NAME:-license_db}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # No ports: the API reaches the database over the compose network.
+    expose:
+      - "5432"
+    networks:
+      - ea_internal
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-license_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api:
+    # Pin TAG in .env.production to a commit SHA to roll back to a known build.
+    image: fiyanz/ea-license-api:${TAG:-latest}
+    container_name: ea-license-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${DB_USER:-postgres}:${DB_PASSWORD}@db:5432/${DB_NAME:-license_db}
+      ADMIN_SECRET_KEY: ${ADMIN_SECRET_KEY:?set ADMIN_SECRET_KEY in .env.production}
+      ADMIN_TOKEN_EXPIRE_MINUTES: ${ADMIN_TOKEN_EXPIRE_MINUTES:-60}
+      TIMESTAMP_TOLERANCE_SECONDS: ${TIMESTAMP_TOLERANCE_SECONDS:-300}
+      NONCE_EXPIRY_SECONDS: ${NONCE_EXPIRY_SECONDS:-600}
+      DEFAULT_GRACE_HOURS: ${DEFAULT_GRACE_HOURS:-24}
+      GLOBAL_KILL_SWITCH: ${GLOBAL_KILL_SWITCH:-False}
+      # Production posture: no self-service admin signup, no API surface docs.
+      ALLOW_ADMIN_REGISTER: "false"
+      ENABLE_API_DOCS: ${ENABLE_API_DOCS:-false}
+      LOGIN_MAX_ATTEMPTS: ${LOGIN_MAX_ATTEMPTS:-5}
+      LOGIN_LOCKOUT_SECONDS: ${LOGIN_LOCKOUT_SECONDS:-60}
+      LOGIN_MAX_LOCKOUT_SECONDS: ${LOGIN_MAX_LOCKOUT_SECONDS:-900}
+      LOGIN_MAX_ATTEMPTS_PER_IP: ${LOGIN_MAX_ATTEMPTS_PER_IP:-20}
+    expose:
+      - "8000"
+    networks:
+      - ea_internal
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  admin-ui:
+    image: fiyanz/ea-admin-ui:${TAG:-latest}
+    container_name: ea-license-admin-ui
+    restart: unless-stopped
+    depends_on:
+      - api
+    expose:
+      - "80"
+    networks:
+      - ea_internal
+    security_opt:
+      - no-new-privileges:true
+
+  gateway:
+    image: nginx:alpine
+    container_name: ea-license-gateway
+    restart: unless-stopped
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - api
+      - admin-ui
+    networks:
+      - ea_internal
+      # Joins the shared network owned by the Cloudflare Tunnel gateway, so the
+      # tunnel reaches this service as `gateway:80` with no published port.
+      # Create it once on the host: `docker network create cloudflare_net`
+      - cloudflare_net
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  pgdata:
+
+networks:
+  ea_internal:
+    driver: bridge
+  cloudflare_net:
+    external: true

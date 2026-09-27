@@ -2,6 +2,10 @@
 .env
 .env.*
 !.env.example
+# Templates carrying no real values are meant to be tracked. Naming them like the
+# live file keeps the two apart by inspection, so the exception is spelled out
+# per file rather than opening up every .env.* in the tree.
+!deploy/.env.production.example
 
 # Build artifacts
 *.ex4

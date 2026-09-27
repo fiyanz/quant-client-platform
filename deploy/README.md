@@ -1,0 +1,130 @@
+# Deployment ke VPS
+
+Stack produksi berjalan di satu VPS Docker Compose, dengan image yang di-build
+CI dan ditarik dari Docker Hub. Cloudflare Tunnel milik Gateway Pusat membuka
+HTTP/HTTPS ke stack ini, jadi **tidak ada port yang dipublish ke publik**.
+
+## Arsitektur
+
+```mermaid
+flowchart LR
+  subgraph klien["Klien — Windows atau VPS"]
+    EA["Expert Advisor<br/>LT_v3_2_H1.mq5"]
+  end
+
+  subgraph internet["Internet"]
+    CF["Cloudflare Tunnel<br/>TLS dihentikan di sini"]
+  end
+
+  subgraph vps["VPS — Docker Compose"]
+    subgraph cfnet["cloudflare_net (external, bersama Gateway Pusat)"]
+      GW["Nginx Gateway<br/>rate limit 30r/m"]
+    end
+
+    subgraph internal["ea_internal (tidak terjangkau dari luar)"]
+      API["FastAPI License API<br/>/v1/license/validate · /admin/*"]
+      UI["React Admin Dashboard"]
+      DB[("PostgreSQL 17")]
+    end
+  end
+
+  EA -->|"POST bertanda tangan<br/>header X-Signature"| CF
+  CF -->|"HTTP via tunnel"| GW
+  GW --> API
+  GW --> UI
+  API --> DB
+```
+
+> **Tidak ada `ports:` di stack produksi.** `db` dan `api` hanya ada di
+> `ea_internal`; satu-satunya jalan masuk dari luar adalah `gateway`, dan itu
+> lewat tunnel. Tunnel dimiliki Gateway Pusat, jadi tidak ada
+> `CLOUDFLARE_TUNNEL_TOKEN` di `.env.production` — kedua stack hanya berbagi
+> network `cloudflare_net`.
+
+## Preflight di VPS (sekali saja)
+
+```bash
+# Network bersama untuk Cloudflare Tunnel. Wajib, kalau belum ada.
+docker network create cloudflare_net
+
+# Login Docker Hub bila image-nya private.
+docker login -u <DOCKER_USERNAME> -p
+```
+
+## Deploy pertama
+
+```bash
+# 1. Ambil isi folder deploy/ ke VPS
+scp -r deploy/ user@vps:~/ea-platform/
+
+# 2. Siapkan env produksi di VPS
+cd ~/ea-platform/deploy
+cp .env.production.example .env.production
+openssl rand -base64 24   # -> DB_PASSWORD
+openssl rand -hex 32      # -> ADMIN_SECRET_KEY
+
+# 3. Naikkan stack
+docker compose -f docker-compose.prod.yml --env-file .env.production up -d
+
+# 4. Buat admin pertama (sekali saja, tidak ada signup publik)
+docker compose -f docker-compose.prod.yml exec api python scripts/seed_admin.py
+```
+
+Migrasi database berjalan otomatis dari `docker/entrypoint.sh`; tidak ada
+langkah manual.
+
+## Update untuk release berikutnya
+
+CI mem-push tag baru setiap kali ada commit ke `main`. Di VPS:
+
+```bash
+cd ~/ea-platform/deploy
+docker compose -f docker-compose.prod.yml --env-file .env.production pull
+docker compose -f docker-compose.prod.yml --env-file .env.production up -d
+```
+
+## Rollback
+
+Setiap build punya tag commit SHA. Untuk kembali ke versi yang diketahui benar,
+set `TAG` di `.env.production`:
+
+```bash
+TAG=83be4aa    # ganti ke SHA yang dikehendaki
+docker compose -f docker-compose.prod.yml --env-file .env.production pull
+docker compose -f docker-compose.prod.yml --env-file .env.production up -d
+```
+
+`TAG=latest` mengikuti push terbaru. Menostonya ke SHA membuat Anda tidak
+terpengaruh release berikutnya.
+
+## Verifikasi
+
+```bash
+# Health API lewat gateway (port 80 tidak dipublish, jadi dari dalam VPS)
+docker compose -f docker-compose.prod.yml exec gateway \
+  wget -qO- http://127.0.0.1/health
+
+# Log
+docker compose -f docker-compose.prod.yml logs -f api
+```
+
+## Menghubungkan EA
+
+Di inputs EA (`MQL5/Experts` → `LT_v3_2_H1.mq5`):
+
+- `InpApiUrl` → `https://domain-anda` (URL yang servicing Cloudflare)
+- `InpLicenseKey` → key dari dashboard admin, format `sk_live_...`
+
+URL tersebut **harus di-whitelist** di MT5: Tools → Options → Expert Advisors →
+*Allow WebRequest for listed URL*.
+
+## Catatan penting
+
+**`deploy/nginx/nginx.conf` adalah salinan** dari `docker/nginx/nginx.conf`,
+supaya folder `deploy/` bisa di-copy ke VPS tanpa sisa repo. Symlink terlihat
+lebih bersih tapi menggantung di server, karena `docker/nginx/` tidak ada di
+sana dan mount-nya gagal. Job `test` di `api-ci.yml` memeriksa kedua file tetap
+identik, jadi drift akan menggagalkan build.
+
+**`nginx.https.conf` tidak dipakai.** TLS sudah dihentikan Cloudflare, jadi
+gateway hanya HTTP. File itu tetap ada untuk skenario tanpa tunnel.
