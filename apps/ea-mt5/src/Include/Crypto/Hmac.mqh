@@ -1,7 +1,7 @@
 //+------------------------------------------------------------------+
 //|                                                           Hmac.mqh |
 //|  MQL5 port of apps/ea-mt4/src/Include/Crypto/Hmac.mqh            |
-//|  HMAC-SHA256 for License Validation Protocol v1.                 |
+//|  HMAC-SHA256 for License Validation Protocol v2.                 |
 //|                                              Bagus Alfiyan Yusuf |
 //+------------------------------------------------------------------+
 #property copyright "Bagus Alfiyan Yusuf"
@@ -20,6 +20,14 @@ public:
       uchar hash[];
       CryptEncode(CRYPT_HASH_SHA256, data, hash);
       return BytesToHex(hash);
+   }
+
+   // Digest-out variant. GenerateNonce() and the terminal-id derivation need
+   // the raw bytes, not the hex form. Missing here, so those call sites did not
+   // compile -- the MT5 build had never been produced.
+   static void SHA256(const uchar &src[], uchar &dst[])
+   {
+      CryptEncode(CRYPT_HASH_SHA256, src, dst);
    }
 
    static string ComputeHMAC(const string key, const string message)

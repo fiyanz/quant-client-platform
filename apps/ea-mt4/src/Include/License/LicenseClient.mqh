@@ -105,6 +105,17 @@ public:
        return CHmac::BytesToHex(digest);
     }
 
+    // Protocol v2. Stable across restarts by construction: both inputs are fixed
+    // for a given installation. A random per-start id would burn a new activation
+    // slot on every reboot and lock the client out of their own EA.
+    string DeriveTerminalId() {
+        string seed = TerminalInfoString(TERMINAL_DATA_PATH) + "|" + AccountInfoString(ACCOUNT_SERVER);
+        uchar seedBytes[], digest[];
+        CHmac::StringToBytes(seed, seedBytes);
+        CHmac::SHA256(seedBytes, digest);
+        return StringSubstr(CHmac::BytesToHex(digest), 0, 32);
+    }
+
     LicenseStatus Validate() {
         long account = AccountInfoInteger(ACCOUNT_LOGIN);
         if(account <= 0) {
@@ -122,15 +133,17 @@ public:
         string server = AccountInfoString(ACCOUNT_SERVER);
         string company = AccountInfoString(ACCOUNT_COMPANY);
         
-        string message = IntegerToString(account) + "|" + IntegerToString(timestamp) + "|" + nonce + "|" + server + "|" + company + "|" + m_eaVersion;
+        string terminalId = DeriveTerminalId();
+        string message = IntegerToString(account) + "|" + IntegerToString(timestamp) + "|" + nonce + "|" + server + "|" + company + "|" + m_eaVersion + "|" + terminalId;
         string signature = CHmac::ComputeHMAC(m_licenseKey, message);
-        
-        string jsonBody = "{\"account\":" + IntegerToString(account) + 
-                          ",\"timestamp\":" + IntegerToString(timestamp) + 
-                          ",\"nonce\":\"" + nonce + "\"" + 
-                          ",\"server\":\"" + server + "\"" + 
-                          ",\"company\":\"" + company + "\"" + 
-                          ",\"ea_version\":\"" + m_eaVersion + "\"}";
+
+        string jsonBody = "{\"account\":" + IntegerToString(account) +
+                          ",\"timestamp\":" + IntegerToString(timestamp) +
+                          ",\"nonce\":\"" + nonce + "\"" +
+                          ",\"server\":\"" + server + "\"" +
+                          ",\"company\":\"" + company + "\"" +
+                          ",\"ea_version\":\"" + m_eaVersion + "\"" +
+                          ",\"terminal_id\":\"" + terminalId + "\"}";
                           
         string headers = "X-Signature: " + signature + "\r\n";
         
@@ -195,6 +208,11 @@ public:
         } else if(resStatus == "version_too_old") {
             m_status = LIC_INVALID;
             m_log.Error("EA version " + m_eaVersion + " is outdated. Minimum required: " + resMinVersion);
+        } else if(resStatus == "activation_limit_reached") {
+            m_status = LIC_INVALID;
+            // The operator can free a slot, so the message has to say who to ask
+            // rather than leaving the client staring at an opaque failure.
+            m_log.Error("This license is already in use on the maximum number of terminals. Contact your administrator to free a slot, or to raise the limit.");
         } else {
             m_status = LIC_INVALID;
             m_log.Error("License invalid. Status: " + resStatus);

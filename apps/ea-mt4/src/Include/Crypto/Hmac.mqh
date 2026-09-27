@@ -16,6 +16,13 @@ public:
         return BytesToHex(hash);
     }
 
+    // Digest-out variant. GenerateNonce() and the terminal-id derivation both
+    // need the raw bytes, not the hex form. It was missing, so those call sites
+    // did not compile -- which is why the MT4 build had never been produced.
+    static void SHA256(const uchar &src[], uchar &dst[]) {
+        CryptEncode(CRYPT_HASH_SHA256, src, dst);
+    }
+
     static string ComputeHMAC(const string key, const string message) {
         uchar key_bytes[], msg_bytes[];
         StringToBytes(key, key_bytes);
