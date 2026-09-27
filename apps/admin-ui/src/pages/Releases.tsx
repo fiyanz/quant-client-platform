@@ -1,8 +1,10 @@
 import { useState, useEffect } from 'react';
 import { api } from '../api/client';
+import { useConfirm } from '../components/ConfirmDialog';
 
 export function Releases() {
   const [releases, setReleases] = useState<any[]>([]);
+  const confirm = useConfirm();
   const [showModal, setShowModal] = useState(false);
   const [formData, setFormData] = useState({
     version: '',
@@ -50,25 +52,37 @@ export function Releases() {
   };
 
   const handleToggleRevoke = async (id: number, currentRevoked: boolean) => {
-    const actionName = currentRevoked ? 'reinstate' : 'revoke';
-    if (confirm(`Are you sure you want to ${actionName} this release version?`)) {
-      try {
-        await api.patch(`/admin/releases/${id}`, { revoked: !currentRevoked });
-        fetchReleases();
-      } catch (err) {
-        console.error(err);
-      }
+    const ok = await confirm({
+      title: currentRevoked ? 'Aktifkan kembali rilis ini?' : 'Cabut rilis ini?',
+      body: currentRevoked
+        ? 'Rilis ini kembali masuk hitungan versi minimum, jadi EA versi lama tidak lagi ditolak.'
+        : 'EA yang masih memakai versi ini akan ditolak saat validasi dengan "versi terlalu lama".',
+      confirmLabel: currentRevoked ? 'Aktifkan' : 'Cabut',
+      // Only revoking can break a running EA, so only revoking gets the red button.
+      variant: currentRevoked ? 'default' : 'destructive',
+    });
+    if (!ok) return;
+    try {
+      await api.patch(`/admin/releases/${id}`, { revoked: !currentRevoked });
+      fetchReleases();
+    } catch (err) {
+      console.error(err);
     }
   };
 
   const handleDelete = async (id: number) => {
-    if (confirm('Permanently delete this release record?')) {
-      try {
-        await api.delete(`/admin/releases/${id}`);
-        fetchReleases();
-      } catch (err) {
-        console.error(err);
-      }
+    const ok = await confirm({
+      title: 'Hapus catatan rilis ini?',
+      body: 'Catatan versi akan hilang dari daftar rilis. EA yang sudah dikirim ke klien tidak terpengaruh.',
+      confirmLabel: 'Hapus',
+      variant: 'destructive',
+    });
+    if (!ok) return;
+    try {
+      await api.delete(`/admin/releases/${id}`);
+      fetchReleases();
+    } catch (err) {
+      console.error(err);
     }
   };
 

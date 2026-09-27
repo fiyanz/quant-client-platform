@@ -166,21 +166,20 @@ function itemLink(item: ActionItem): { to: string; label: string } | null {
 interface RowProps {
   item: ActionItem;
   busy: boolean;
-  onAction: (itemId: number, action: 'acknowledge' | 'resolve' | 'reopen') => void;
+  onAction: (itemId: number, action: 'acknowledge' | 'resolve') => void;
   onOnboard: (account: string, server: string) => void;
-  compact?: boolean;
 }
 
-function ActionItemRow({ item, busy, onAction, onOnboard, compact }: RowProps) {
+function ActionItemRow({ item, busy, onAction, onOnboard }: RowProps) {
   const link = itemLink(item);
   const account = typeof item.detail.account_number === 'string' ? item.detail.account_number : '';
   const server = typeof item.detail.broker_server === 'string' ? item.detail.broker_server : '';
 
   return (
     <div
-      className={`flex flex-wrap items-center justify-between gap-3 text-xs rounded-lg border ${
-        compact ? 'p-2.5 border-neutral-100 bg-neutral-50/50' : 'p-3.5 border-neutral-200 bg-neutral-50'
-      } ${item.status === 'resolved' ? 'opacity-70' : ''}`}
+      className={`flex flex-wrap items-center justify-between gap-3 text-xs rounded-lg border p-3.5 border-neutral-200 bg-neutral-50 ${
+        item.status === 'resolved' ? 'opacity-70' : ''
+      }`}
     >
       <div className="space-y-0.5 min-w-0">
         <div className="flex items-center gap-2 flex-wrap">
@@ -228,15 +227,6 @@ function ActionItemRow({ item, busy, onAction, onOnboard, compact }: RowProps) {
             className="px-2.5 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-white font-medium rounded-lg transition-colors disabled:opacity-50"
           >
             Tandai Selesai
-          </button>
-        )}
-        {item.status === 'resolved' && (
-          <button
-            disabled={busy}
-            onClick={() => onAction(item.id, 'reopen')}
-            className="px-2.5 py-1.5 bg-white border border-neutral-300 hover:border-neutral-900 text-neutral-800 font-medium rounded-lg transition-colors disabled:opacity-50"
-          >
-            Buka Lagi
           </button>
         )}
         {item.item_type === 'unregistered_account' && item.status !== 'resolved' && (
@@ -349,7 +339,6 @@ export function Dashboard() {
   const actionNeeded = dashboard.data?.actionNeeded ?? null;
   const openItems = actionNeeded?.open ?? [];
   const acknowledgedItems = actionNeeded?.acknowledged ?? [];
-  const resolvedItems = actionNeeded?.resolved_recently ?? [];
   const stats = dashboard.data?.stats ?? null;
   const trendPoints = dashboard.data?.trendPoints ?? [];
   const releasesSummary = dashboard.data?.releasesSummary ?? [];
@@ -371,7 +360,7 @@ export function Dashboard() {
   const [busyItem, setBusyItem] = useState<number | null>(null);
   const [actionItemError, setActionItemError] = useState<string | null>(null);
 
-  const handleItemAction = async (itemId: number, action: 'acknowledge' | 'resolve' | 'reopen') => {
+  const handleItemAction = async (itemId: number, action: 'acknowledge' | 'resolve') => {
     setBusyItem(itemId);
     setActionItemError(null);
     try {
@@ -544,7 +533,30 @@ export function Dashboard() {
       </div>
 
       {/* ========================================================================= */}
-      {/* 2. PANEL "PERLU TINDAKAN" (Action Needed) */}
+      {/* 2. EMPAT STAT INTI */}
+      {/* ========================================================================= */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {[
+          { label: 'Lisensi Aktif', value: stats?.active_licenses ?? 0 },
+          { label: 'Validasi Hari Ini', value: stats?.validations_today ?? 0 },
+          { label: 'Ditolak Hari Ini', value: stats?.rejected_today ?? 0 },
+          { label: 'Habis ≤7 Hari', value: stats?.expiring_7d ?? 0 },
+        ].map((stat, i) => (
+          <div
+            key={i}
+            className="p-5 border border-neutral-200 rounded-xl bg-white flex flex-col justify-between"
+          >
+            <span className="text-3xl font-bold tracking-tight text-neutral-900">
+              {loading ? '—' : stat.value}
+            </span>
+            <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500 mt-2">
+              {stat.label}
+            </span>
+          </div>
+        ))}
+      </div>
+      {/* ========================================================================= */}
+      {/* 3. PANEL "PERLU TINDAKAN" (Action Needed) */}
       {/* ========================================================================= */}
       <div className="bg-white border border-neutral-200 rounded-xl p-5">
         <div className="flex items-center justify-between pb-3 mb-4 border-b border-neutral-100">
@@ -567,9 +579,12 @@ export function Dashboard() {
               </span>
             )}
           </div>
-          <span className="text-[11px] font-mono text-neutral-400">
-            Realtime Threat &amp; Expiry Monitor
-          </span>
+          <Link
+            to="/riwayat-tindakan"
+            className="text-[11px] font-mono text-neutral-400 hover:text-neutral-900 transition-colors"
+          >
+            Riwayat Tindakan →
+          </Link>
         </div>
 
         {actionItemError && (
@@ -609,53 +624,6 @@ export function Dashboard() {
           </div>
         )}
 
-        {resolvedItems.length > 0 && (
-          <div className="mt-5 pt-4 border-t border-neutral-100">
-            <div className="flex items-center gap-2 mb-2.5">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-500">
-                Selesai Terbaru
-              </h3>
-              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-neutral-100 text-neutral-600 border border-neutral-200">
-                {resolvedItems.length}
-              </span>
-            </div>
-            <div className="space-y-2">
-              {resolvedItems.map((item) => (
-                <ActionItemRow
-                  key={item.id}
-                  item={item}
-                  busy={busyItem === item.id}
-                  onAction={handleItemAction}
-                  onOnboard={handleOpenOnboard}
-                  compact
-                />
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-      {/* ========================================================================= */}
-      {/* 3. EMPAT STAT INTI */}
-      {/* ========================================================================= */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {[
-          { label: 'Lisensi Aktif', value: stats?.active_licenses ?? 0 },
-          { label: 'Validasi Hari Ini', value: stats?.validations_today ?? 0 },
-          { label: 'Ditolak Hari Ini', value: stats?.rejected_today ?? 0 },
-          { label: 'Habis ≤7 Hari', value: stats?.expiring_7d ?? 0 },
-        ].map((stat, i) => (
-          <div
-            key={i}
-            className="p-5 border border-neutral-200 rounded-xl bg-white flex flex-col justify-between"
-          >
-            <span className="text-3xl font-bold tracking-tight text-neutral-900">
-              {loading ? '—' : stat.value}
-            </span>
-            <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500 mt-2">
-              {stat.label}
-            </span>
-          </div>
-        ))}
       </div>
 
       {/* ========================================================================= */}

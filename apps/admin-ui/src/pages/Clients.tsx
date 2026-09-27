@@ -1,8 +1,10 @@
 import { useState, useEffect } from 'react';
 import { api } from '../api/client';
+import { useConfirm } from '../components/ConfirmDialog';
 
 export function Clients() {
   const [clients, setClients] = useState<any[]>([]);
+  const confirm = useConfirm();
   const [showModal, setShowModal] = useState(false);
   const [formData, setFormData] = useState({ name: '', contact: '' });
   const [loading, setLoading] = useState(true);
@@ -42,13 +44,18 @@ export function Clients() {
   };
 
   const handleDelete = async (id: number) => {
-    if (confirm('Are you sure you want to remove this client?')) {
-      try {
-        await api.delete(`/admin/clients/${id}`);
-        fetchClients();
-      } catch (err) {
-        console.error(err);
-      }
+    const ok = await confirm({
+      title: 'Hapus klien ini?',
+      body: 'Akun dan lisensi yang tertaut ke klien ini ikut terhapus. Tindakan ini tidak bisa dibatalkan.',
+      confirmLabel: 'Hapus',
+      variant: 'destructive',
+    });
+    if (!ok) return;
+    try {
+      await api.delete(`/admin/clients/${id}`);
+      fetchClients();
+    } catch (err) {
+      console.error(err);
     }
   };
 

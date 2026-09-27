@@ -1,0 +1,19 @@
+# Without this, the host's node_modules (~96 MB of a ~97 MB context) is uploaded
+# on every build, and the Dockerfile's `COPY . .` then overwrites the
+# dependencies `npm ci` just installed -- replacing alpine's musl builds with the
+# host's glibc ones. The build happened to survive that; it was luck, not design.
+node_modules/
+dist/
+
+# Never bake secrets into an image layer
+.env
+.env.*
+!.env.example
+
+# Caches and VCS metadata are not needed to build or serve
+coverage/
+.pytest_cache/
+.vscode/
+.git/
+.gitignore
+*.log

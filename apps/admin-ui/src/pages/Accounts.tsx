@@ -1,9 +1,12 @@
 import { useState, useEffect } from 'react';
 import { api } from '../api/client';
+import { useConfirm } from '../components/ConfirmDialog';
+import { formatWIB } from '../utils/date';
 import { Select } from '../components/Select';
 
 export function Accounts() {
   const [accounts, setAccounts] = useState<any[]>([]);
+  const confirm = useConfirm();
   const [clients, setClients] = useState<any[]>([]);
   const [showModal, setShowModal] = useState(false);
   const [formData, setFormData] = useState({
@@ -69,13 +72,18 @@ export function Accounts() {
   };
 
   const handleDelete = async (id: number) => {
-    if (confirm('Are you sure you want to delete this account?')) {
-      try {
-        await api.delete(`/admin/accounts/${id}`);
-        fetchAccounts();
-      } catch (err) {
-        console.error(err);
-      }
+    const ok = await confirm({
+      title: 'Hapus akun ini?',
+      body: 'Akun tidak akan lagi bisa divalidasi oleh EA. Tindakan ini tidak bisa dibatalkan.',
+      confirmLabel: 'Hapus',
+      variant: 'destructive',
+    });
+    if (!ok) return;
+    try {
+      await api.delete(`/admin/accounts/${id}`);
+      fetchAccounts();
+    } catch (err) {
+      console.error(err);
     }
   };
 
@@ -133,7 +141,7 @@ export function Accounts() {
                 <th className="px-5 py-3.5">Account #</th>
                 <th className="px-5 py-3.5">Broker Server</th>
                 <th className="px-5 py-3.5">Type</th>
-                <th className="px-5 py-3.5">Client ID</th>
+                <th className="px-5 py-3.5">Client</th>
                 <th className="px-5 py-3.5">Created</th>
                 <th className="px-5 py-3.5 text-right">Actions</th>
               </tr>
@@ -157,9 +165,12 @@ export function Accounts() {
                         {acc.account_type}
                       </span>
                     </td>
-                    <td className="px-5 py-3.5 font-mono text-neutral-500">#{acc.client_id}</td>
+                    {/* Name resolved server-side; the raw id is only a fallback. */}
+                    <td className="px-5 py-3.5 text-neutral-800">
+                      {acc.client_name ?? `#${acc.client_id}`}
+                    </td>
                     <td className="px-5 py-3.5 text-neutral-500 font-mono">
-                      {new Date(acc.created_at).toLocaleDateString()}
+                      {formatWIB(acc.created_at, false)}
                     </td>
                     <td className="px-5 py-3.5 text-right">
                       <button

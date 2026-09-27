@@ -8,6 +8,7 @@ import { Licenses } from './pages/Licenses';
 import { Releases } from './pages/Releases';
 import { ValidationLogs } from './pages/ValidationLogs';
 import { AuditLogs } from './pages/AuditLogs';
+import { ActionHistory } from './pages/ActionHistory';
 import { Settings } from './pages/Settings';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { clearToken, isAuthenticated } from './api/client';
@@ -41,6 +42,10 @@ function App() {
           <Route path="releases" element={<SectionBoundary><Releases /></SectionBoundary>} />
           <Route path="logs" element={<SectionBoundary><ValidationLogs /></SectionBoundary>} />
           <Route path="audit-logs" element={<SectionBoundary><AuditLogs /></SectionBoundary>} />
+          <Route
+            path="riwayat-tindakan"
+            element={<SectionBoundary><ActionHistory /></SectionBoundary>}
+          />
           <Route path="settings" element={<SectionBoundary><Settings /></SectionBoundary>} />
         </Route>
       </Routes>

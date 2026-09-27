@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { api } from '../api/client';
 import { formatWIB } from '../utils/date';
+import { maskKeysInText } from '../utils/mask';
 import { Select } from '../components/Select';
 
 interface AuditLogItem {
@@ -158,8 +159,14 @@ export function AuditLogs() {
                     <td className="py-3 px-4 font-mono text-neutral-700">
                       {log.target}
                     </td>
-                    <td className="py-3 px-4 text-neutral-600 max-w-md truncate" title={log.details}>
-                      {log.details}
+                    {/* The details sentence carries the full key ("Renewed key
+                        sk_live_… for +1 monthly"). Masking just the key keeps the
+                        record readable while the tooltip stops leaking it. */}
+                    <td
+                      className="py-3 px-4 text-neutral-600 max-w-md truncate"
+                      title={maskKeysInText(log.details)}
+                    >
+                      {maskKeysInText(log.details)}
                     </td>
                   </tr>
                 ))

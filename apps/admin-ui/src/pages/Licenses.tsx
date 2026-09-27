@@ -1,12 +1,17 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
 import { formatWIB } from '../utils/date';
+import { maskLicenseKey } from '../utils/mask';
 import { Select } from '../components/Select';
+import { useConfirm } from '../components/ConfirmDialog';
 import { useApiResource } from '../hooks/useApiResource';
 
 interface LicenseRow {
   id: number;
   account_id: number;
+  account_number: string | null;
+  broker_server: string | null;
+  client_name: string | null;
   key: string;
   status: string;
   duration_type: string;
@@ -26,8 +31,35 @@ interface AccountRow {
   client_id: number;
 }
 
+interface TerminalRow {
+  id: number;
+  license_id: number;
+  terminal_id: string;
+  platform: string;
+  first_seen_at: string;
+  last_seen_at: string;
+}
+
+interface ActivationsResponse {
+  license_id: number;
+  max_activations: number;
+  used: number;
+  activations: TerminalRow[];
+}
+
+/** Tab badges. Decided server-side, from the same expression as the list filter. */
+interface LicenseCounts {
+  all: number;
+  active: number;
+  expiring: number;
+  suspended: number;
+  revoked: number;
+  expired: number;
+}
+
 export function Licenses() {
   const [showModal, setShowModal] = useState(false);
+  const confirm = useConfirm();
   const [showRenewModal, setShowRenewModal] = useState<number | null>(null);
   const [copiedId, setCopiedId] = useState<number | null>(null);
 
@@ -46,6 +78,27 @@ export function Licenses() {
   const [renewError, setRenewError] = useState<string | null>(null);
   const [renewSubmitting, setRenewSubmitting] = useState(false);
 
+  // Terminal activations. The count is fetched per license on expand rather than
+  // eagerly for every row: it is an extra request per license and most operators
+  // never look at more than one.
+  const [openTerminals, setOpenTerminals] = useState<number | null>(null);
+  const [terminals, setTerminals] = useState<ActivationsResponse | null>(null);
+  const [terminalBusy, setTerminalBusy] = useState<number | null>(null);
+  const [terminalError, setTerminalError] = useState<string | null>(null);
+
+  // License keys are masked until asked for. The timer is a ref rather than
+  // state because it is a handle, not something to render.
+  const [revealedKeys, setRevealedKeys] = useState<number[]>([]);
+  const revealTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const REVEAL_TIMEOUT_MS = 20000;
+
+  useEffect(
+    () => () => {
+      if (revealTimer.current) clearTimeout(revealTimer.current);
+    },
+    [],
+  );
+
   // Refetching on filterStatus is exactly where the old bare useEffect raced:
   // two overlapping requests could resolve out of order and leave the table
   // showing results for the previously selected filter.
@@ -61,7 +114,12 @@ export function Licenses() {
     api.get<AccountRow[]>('/admin/accounts', { signal }),
   );
 
-  const licenses = licensesResource.data ?? [];
+  // Counts move with the filter, because a bucket can be re-read while the badge
+  // for it is still in flight.
+  const countsResource = useApiResource<LicenseCounts>((signal) =>
+    api.get<LicenseCounts>('/admin/licenses/counts', { signal }),
+    [licensesResource.reload],
+  );
   const accounts = accountsResource.data ?? [];
   const loading = licensesResource.loading;
   const fetchLicenses = licensesResource.reload;
@@ -114,14 +172,90 @@ export function Licenses() {
     }
   };
 
+  const loadTerminals = async (licenseId: number) => {
+    setTerminalError(null);
+    try {
+      setTerminals(await api.get<ActivationsResponse>(`/admin/licenses/${licenseId}/activations`));
+    } catch (err: any) {
+      setTerminalError(err.message || 'Gagal memuat daftar terminal.');
+    }
+  };
+
+  const toggleTerminals = (licenseId: number) => {
+    if (openTerminals === licenseId) {
+      setOpenTerminals(null);
+      setTerminals(null);
+      return;
+    }
+    setOpenTerminals(licenseId);
+    setTerminals(null);
+    loadTerminals(licenseId);
+  };
+
+  const releaseTerminal = async (licenseId: number, activationId: number) => {
+    setTerminalBusy(activationId);
+    setTerminalError(null);
+    try {
+      // The endpoint returns the remaining slots, so the panel updates without
+      // a second round trip.
+      setTerminals(
+        await api.delete<ActivationsResponse>(`/admin/licenses/${licenseId}/activations/${activationId}`),
+      );
+      fetchLicenses();
+    } catch (err: any) {
+      setTerminalError(err.message || 'Gagal melepas terminal.');
+    } finally {
+      setTerminalBusy(null);
+    }
+  };
+
+  const releaseAllTerminals = async (licenseId: number) => {
+    const ok = await confirm({
+      title: 'Lepas semua terminal?',
+      body: 'Semua slot lisensi ini dibebaskan. Terminal yang sedang aktif akan ditolak sampai ia memasang ulang EA-nya.',
+      confirmLabel: 'Lepas semua',
+      variant: 'destructive',
+    });
+    if (!ok) return;
+    setTerminalBusy(licenseId);
+    setTerminalError(null);
+    try {
+      setTerminals(await api.delete<ActivationsResponse>(`/admin/licenses/${licenseId}/activations`));
+      fetchLicenses();
+    } catch (err: any) {
+      setTerminalError(err.message || 'Gagal membersihkan terminal.');
+    } finally {
+      setTerminalBusy(null);
+    }
+  };
+
+  const setActivationLimit = async (licenseId: number, max: number) => {
+    setTerminalBusy(licenseId);
+    setTerminalError(null);
+    try {
+      await api.patch(`/admin/licenses/${licenseId}`, { max_activations: max });
+      await loadTerminals(licenseId);
+      fetchLicenses();
+    } catch (err: any) {
+      setTerminalError(err.message || 'Gagal mengubah batas terminal.');
+    } finally {
+      setTerminalBusy(null);
+    }
+  };
+
   const handleDelete = async (id: number) => {
-    if (confirm('Permanently delete this license record?')) {
-      try {
-        await api.delete(`/admin/licenses/${id}`);
-        fetchLicenses();
-      } catch (err) {
-        console.error(err);
-      }
+    const ok = await confirm({
+      title: 'Hapus lisensi ini?',
+      body: 'License key dan catatan terminalnya dihapus permanen. EA klien yang memakai key ini akan langsung ditolak.',
+      confirmLabel: 'Hapus',
+      variant: 'destructive',
+    });
+    if (!ok) return;
+    try {
+      await api.delete(`/admin/licenses/${id}`);
+      fetchLicenses();
+    } catch (err) {
+      console.error(err);
     }
   };
 
@@ -163,29 +297,38 @@ export function Licenses() {
     }
   };
 
-  const isExpiringSoon = (expiresAt: string) => {
-    const now = new Date();
-    const exp = new Date(expiresAt);
-    const diffDays = (exp.getTime() - now.getTime()) / (1000 * 3600 * 24);
-    return diffDays >= 0 && diffDays <= 7;
+  // What the table renders. No filtering happens here any more: `?status=` is
+  // honoured server-side, and the browser previously re-applied its own rules on
+  // top, which is how a badge and its rows could disagree.
+  const visibleLicenses = licensesResource.data ?? [];
+  const counts = countsResource.data;
+
+  const scheduleRehide = () => {
+    if (revealTimer.current) clearTimeout(revealTimer.current);
+    revealTimer.current = setTimeout(() => setRevealedKeys([]), REVEAL_TIMEOUT_MS);
   };
 
-  const allCount = licenses.length;
-  const activeCount = licenses.filter((l) => l.status === 'active' && new Date(l.expires_at) > new Date()).length;
-  const expiringCount = licenses.filter((l) => l.status === 'active' && isExpiringSoon(l.expires_at)).length;
-  const suspendedCount = licenses.filter((l) => l.status === 'suspended').length;
-  const revokedCount = licenses.filter((l) => l.status === 'revoked').length;
-  const expiredCount = licenses.filter((l) => l.status === 'expired' || new Date(l.expires_at) <= new Date()).length;
+  const isRevealed = (id: number) => revealedKeys.includes(id);
 
-  const filteredLicenses = licenses.filter((l) => {
-    if (filterStatus === 'all') return true;
-    if (filterStatus === 'active') return l.status === 'active' && new Date(l.expires_at) > new Date();
-    if (filterStatus === 'expiring') return l.status === 'active' && isExpiringSoon(l.expires_at);
-    if (filterStatus === 'suspended') return l.status === 'suspended';
-    if (filterStatus === 'revoked') return l.status === 'revoked';
-    if (filterStatus === 'expired') return l.status === 'expired' || new Date(l.expires_at) <= new Date();
-    return true;
-  });
+  const toggleKey = (id: number) => {
+    if (isRevealed(id)) {
+      setRevealedKeys((prev) => prev.filter((x) => x !== id));
+      return;
+    }
+    setRevealedKeys((prev) => [...prev, id]);
+    scheduleRehide();
+  };
+
+  const allRevealed = visibleLicenses.length > 0 && revealedKeys.length === visibleLicenses.length;
+
+  const toggleAllKeys = () => {
+    if (allRevealed) {
+      setRevealedKeys([]);
+      return;
+    }
+    setRevealedKeys(visibleLicenses.map((l) => l.id));
+    scheduleRehide();
+  };
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
@@ -197,27 +340,38 @@ export function Licenses() {
             Cryptographically signed HMAC-SHA256 licenses with flexible daily/monthly/yearly terms
           </p>
         </div>
-        <button
-          onClick={() => setShowModal(true)}
-          className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-medium rounded-lg transition-colors inline-flex items-center gap-2"
-        >
-          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-            <path d="M12 5v14M5 12h14" />
-          </svg>
-          Issue New License
-        </button>
+        <div className="flex items-center gap-2">
+          {visibleLicenses.length > 0 && (
+            <button
+              onClick={toggleAllKeys}
+              aria-pressed={allRevealed}
+              className="px-3 py-2 border border-neutral-300 hover:border-neutral-900 text-neutral-800 text-xs font-medium rounded-lg transition-colors bg-white"
+            >
+              {allRevealed ? 'Sembunyikan semua key' : 'Tampilkan semua key'}
+            </button>
+          )}
+          <button
+            onClick={() => setShowModal(true)}
+            className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-medium rounded-lg transition-colors inline-flex items-center gap-2"
+          >
+            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+            Issue New License
+          </button>
+        </div>
       </div>
 
       {/* License Distribution Status Tabs (Relocated from Home) */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-neutral-200 rounded-xl p-3">
         <div className="flex flex-wrap items-center gap-2">
           {[
-            { id: 'all', label: 'All Licenses', count: allCount },
-            { id: 'active', label: 'Active', count: activeCount },
-            { id: 'expiring', label: 'Expiring Soon (≤7d)', count: expiringCount },
-            { id: 'suspended', label: 'Suspended', count: suspendedCount },
-            { id: 'revoked', label: 'Revoked', count: revokedCount },
-            { id: 'expired', label: 'Expired', count: expiredCount },
+            { id: 'all', label: 'All Licenses', count: counts?.all },
+            { id: 'active', label: 'Active', count: counts?.active },
+            { id: 'expiring', label: 'Expiring Soon (≤7d)', count: counts?.expiring },
+            { id: 'suspended', label: 'Suspended', count: counts?.suspended },
+            { id: 'revoked', label: 'Revoked', count: counts?.revoked },
+            { id: 'expired', label: 'Expired', count: counts?.expired },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -236,14 +390,14 @@ export function Licenses() {
                     : 'bg-white border border-neutral-200 text-neutral-600'
                 }`}
               >
-                {tab.count}
+                {tab.count ?? '—'}
               </span>
             </button>
           ))}
         </div>
 
         <span className="text-[11px] font-mono text-neutral-400 px-2">
-          {filteredLicenses.length} of {allCount} displayed
+          {visibleLicenses.length} dari {counts?.all ?? '—'} ditampilkan
         </span>
       </div>
 
@@ -269,27 +423,65 @@ export function Licenses() {
                     Loading licenses...
                   </td>
                 </tr>
-              ) : filteredLicenses.length ? (
-                filteredLicenses.map((lic) => {
+              ) : visibleLicenses.length ? (
+                visibleLicenses.map((lic) => {
                   const rawKey = lic.key ?? '';
                   return (
                     <tr key={lic.id} className="hover:bg-neutral-50/70 transition-colors">
                       <td className="px-5 py-3.5 font-mono text-neutral-500">#{lic.id}</td>
                       <td className="px-5 py-3.5">
+                        {/* Resolved by the server: the account number and the client
+                            name, instead of an internal id that identified nobody. */}
                         <div className="font-mono font-bold text-neutral-900">
-                          Acc #{lic.account_id}
+                          Acc {lic.account_number ?? `#${lic.account_id}`}
                         </div>
-                        <div className="text-[10px] text-neutral-400">Max Terminals: {lic.max_activations}</div>
+                        <div className="text-[10px] text-neutral-400">
+                          {lic.client_name ?? 'Tanpa klien'}
+                          {lic.broker_server ? ` · ${lic.broker_server}` : ''}
+                        </div>
+                        <button
+                          onClick={() => toggleTerminals(lic.id)}
+                          title="Lihat terminal yang memakai lisensi ini"
+                          className="text-[10px] text-neutral-400 hover:text-neutral-900 transition-colors text-left"
+                        >
+                          {openTerminals === lic.id && terminals
+                            ? `Terminal: ${terminals.used} / ${terminals.max_activations} terpakai`
+                            : `Batas ${lic.max_activations} terminal · lihat`}
+                        </button>
                       </td>
                       <td className="px-5 py-3.5">
                         <div className="flex items-center gap-2">
                           <span className="font-mono text-[11px] text-neutral-800 bg-neutral-100 px-2 py-0.5 rounded border border-neutral-200">
-                            {rawKey}
+                            {isRevealed(lic.id) ? rawKey : maskLicenseKey(rawKey)}
                           </span>
                           <button
-                            onClick={() => copyToClipboard(rawKey, lic.id)}
+                            onClick={() => toggleKey(lic.id)}
+                            aria-pressed={isRevealed(lic.id)}
+                            aria-label={
+                              isRevealed(lic.id)
+                                ? `Sembunyikan license key lisensi ${lic.id}`
+                                : `Tampilkan license key lisensi ${lic.id}`
+                            }
+                            title="Tampilkan / sembunyikan (otomatis tersembunyi 20 detik)"
                             className="p-1 rounded text-neutral-400 hover:text-neutral-900 transition-colors"
-                            title="Copy License Key"
+                          >
+                            {isRevealed(lic.id) ? (
+                              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+                                <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+                                <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+                                <line x1="1" y1="1" x2="23" y2="23" />
+                              </svg>
+                            ) : (
+                              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                                <circle cx="12" cy="12" r="3" />
+                              </svg>
+                            )}
+                          </button>
+                          <button
+                            onClick={() => copyToClipboard(rawKey, lic.id)}
+                            title="Copy License Key (lengkap, tanpa perlu ditampilkan)"
                           >
                             {copiedId === lic.id ? (
                               <svg className="w-3.5 h-3.5 text-neutral-900" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
@@ -365,6 +557,110 @@ export function Licenses() {
           </table>
         </div>
       </div>
+
+      {/* Terminal panel, shown for whichever row was expanded.
+          It sits below the table rather than inside a colspan row so the table
+          markup stays a plain 1:1 map -- a second <tr> per licence would mean
+          wrapping every row in a fragment just for this. */}
+      {openTerminals !== null && terminals && (
+        <div className="bg-white border border-neutral-200 rounded-xl p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 mb-4 border-b border-neutral-100">
+            <div>
+              <h3 className="text-sm font-bold text-neutral-900">Terminal Terdaftar</h3>
+              <p className="text-xs text-neutral-500 mt-0.5">
+                <span className="font-mono">{terminals.used} / {terminals.max_activations}</span>{' '}
+                slot terpakai untuk lisensi #{terminals.license_id}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <label className="text-[11px] font-mono text-neutral-500" htmlFor={`limit-${terminals.license_id}`}>
+                Batas
+              </label>
+              <input
+                id={`limit-${terminals.license_id}`}
+                type="number"
+                min={1}
+                max={100}
+                defaultValue={terminals.max_activations}
+                disabled={terminalBusy === terminals.license_id}
+                onBlur={(e) => {
+                  const next = Number(e.target.value);
+                  if (next >= 1 && next <= 100 && next !== terminals.max_activations) {
+                    setActivationLimit(terminals.license_id, next);
+                  }
+                }}
+                className="w-16 px-2 py-1 text-xs font-mono border border-neutral-300 rounded-lg bg-white"
+              />
+              {terminals.used > 0 && (
+                <button
+                  onClick={() => releaseAllTerminals(terminals.license_id)}
+                  disabled={terminalBusy === terminals.license_id}
+                  className="px-2.5 py-1 border border-neutral-300 hover:border-neutral-900 text-neutral-700 text-[11px] font-medium rounded-lg transition-colors disabled:opacity-50"
+                >
+                  Lepas semua
+                </button>
+              )}
+              <button
+                onClick={() => toggleTerminals(terminals.license_id)}
+                className="px-2.5 py-1 text-[11px] font-mono text-neutral-400 hover:text-neutral-900 transition-colors"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+
+          {terminalError && (
+            <p className="mb-3 p-2.5 border border-red-300 bg-red-50 rounded-lg text-xs text-red-800">
+              {terminalError}
+            </p>
+          )}
+
+          {terminals.activations.length === 0 ? (
+            <p className="p-4 border border-neutral-100 rounded-lg bg-neutral-50/50 text-center text-xs text-neutral-500 font-mono">
+              Belum ada terminal yang pernah memakai lisensi ini.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {terminals.activations.map((t) => (
+                <div
+                  key={t.id}
+                  className="flex flex-wrap items-center justify-between gap-3 text-xs rounded-lg border border-neutral-200 bg-neutral-50 px-3.5 py-2.5"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="px-1.5 py-0.5 font-mono text-[10px] rounded bg-neutral-200 text-neutral-700">
+                        {t.platform.toUpperCase()}
+                      </span>
+                      <span className="font-mono text-neutral-800" title={t.terminal_id}>
+                        {t.terminal_id.slice(0, 16)}…
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-neutral-500 font-mono mt-0.5">
+                      pertama {formatWIB(t.first_seen_at, false)} · terakhir{' '}
+                      {formatWIB(t.last_seen_at, false)}
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => releaseTerminal(terminals.license_id, t.id)}
+                    disabled={terminalBusy === t.id}
+                    title="Bebaskan slot terminal ini, misalnya klien reinstall Windows atau pindah VPS"
+                    className="px-2.5 py-1 bg-white border border-neutral-300 hover:border-neutral-900 text-neutral-800 text-[11px] font-medium rounded-lg transition-colors disabled:opacity-50"
+                  >
+                    {terminalBusy === t.id ? 'Membebaskan…' : 'Lepas'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <p className="mt-4 pt-3 border-t border-neutral-100 text-[11px] text-neutral-500 font-mono">
+            ID terminal dihitung EA dari data folder + server broker, jadi reinstall Windows,
+            ganti username Windows, atau pindah VPS akan menghasilkan ID baru. Lepas slot lama
+            agar klien bisa masuk lagi. Batas yang diturunkan tidak mencabut terminal yang sudah
+            terdaftar.
+          </p>
+        </div>
+      )}
 
       {/* Issue License Modal */}
       {showModal && (

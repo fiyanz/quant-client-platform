@@ -19,3 +19,21 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
+
+/* Progress bar on a toast. Animated with CSS rather than React state so it stays
+   smooth, and paused with `animation-play-state` while hovered -- a toast the
+   operator is reading must not time out underneath them. */
+@keyframes toast-progress {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-progress {
+    animation: none !important;
+  }
+}
