@@ -103,7 +103,7 @@ public:
                     IntegerToString(TimeLocal()) + "|" +
                     IntegerToString(TimeGMT()) + "|" +
                     IntegerToString(PositionsTotal()) + "|" +
-                    IntegerToString(OrdersHistoryTotal()) + "|" +
+                    IntegerToString(HistoryOrdersTotal()) + "|" +
                     IntegerToString(m_nonceCounter);
 
       uchar seedBytes[], digest[];
