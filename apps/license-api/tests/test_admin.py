@@ -25,7 +25,6 @@ async def test_admin_full_workflow(client: AsyncClient):
         "account_number": "12345678",
         "broker_server": "ValburyAsia-Live",
         "account_type": "real",
-        "ib_verified": True,
         "client_id": client_id
     }, headers=headers)
     assert account_resp.status_code == 200
@@ -128,7 +127,6 @@ async def test_admin_full_workflow(client: AsyncClient):
         "account_number": "87654321",
         "broker_server": "ValburyAsia-Demo",
         "account_type": "demo",
-        "ib_verified": False
     }, headers=headers)
     assert dup_acc_resp.status_code == 409
     assert "sudah terdaftar" in dup_acc_resp.json()["detail"]

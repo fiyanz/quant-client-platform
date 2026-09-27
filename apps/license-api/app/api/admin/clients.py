@@ -1,28 +1,30 @@
-from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_admin, get_db
+from app.core.clock import utcnow
 from app.core.security import generate_license_key
 from app.models.models import Account, AdminUser, Client, License
+from app.schemas.account import AccountNumber, AccountType, BrokerServer
 from app.schemas.client import ClientCreate, ClientResponse, ClientUpdate
+from app.schemas.license import DurationType, DurationValue
 from app.services.admin_service import create_audit_log
 from app.services.license_service import calculate_expiry
 
 router = APIRouter()
 
 class ClientOnboardRequest(BaseModel):
-    name: str
-    contact: str = ""
-    account_number: str
-    broker_server: str
-    account_type: str = "real"
+    name: str = Field(min_length=1, max_length=200)
+    contact: str = Field(default="", max_length=200)
+    account_number: AccountNumber
+    broker_server: BrokerServer
+    account_type: AccountType = "real"
     issue_license: bool = True
-    duration_type: str = "monthly"
-    duration_value: int = 1
+    duration_type: DurationType = "monthly"
+    duration_value: DurationValue = 1
 
 @router.get("", response_model=list[ClientResponse])
 async def list_clients(db: AsyncSession = Depends(get_db), current_user: AdminUser = Depends(get_current_admin)):
@@ -65,7 +67,6 @@ async def onboard_client(
         account_number=req.account_number.strip(),
         broker_server=req.broker_server.strip(),
         account_type=req.account_type,
-        ib_verified=True,
         client_id=client.id
     )
     db.add(acc)
@@ -74,7 +75,7 @@ async def onboard_client(
     # 3. Issue License if requested
     lic_obj = None
     if req.issue_license:
-        starts_at = datetime.utcnow()
+        starts_at = utcnow()
         expires_at = calculate_expiry(starts_at, req.duration_type, req.duration_value)
         lic_obj = License(
             account_id=acc.id,
@@ -137,8 +138,7 @@ async def onboard_client(
 async def create_client(req: ClientCreate, db: AsyncSession = Depends(get_db), current_user: AdminUser = Depends(get_current_admin)):
     client = Client(name=req.name, contact=req.contact)
     db.add(client)
-    await db.commit()
-    await db.refresh(client)
+    await db.flush()  # assign the primary key without committing yet
     await create_audit_log(
         db,
         admin_id=current_user.id,
@@ -146,6 +146,8 @@ async def create_client(req: ClientCreate, db: AsyncSession = Depends(get_db), c
         target=f"Client:{client.id}",
         details=f"Created client {client.name}"
     )
+    await db.commit()
+    await db.refresh(client)
     return client
 
 @router.get("/{id}", response_model=ClientResponse)
@@ -164,8 +166,6 @@ async def update_client(id: int, req: ClientUpdate, db: AsyncSession = Depends(g
         client.name = req.name
     if req.contact is not None:
         client.contact = req.contact
-    await db.commit()
-    await db.refresh(client)
     await create_audit_log(
         db,
         admin_id=current_user.id,
@@ -173,6 +173,8 @@ async def update_client(id: int, req: ClientUpdate, db: AsyncSession = Depends(g
         target=f"Client:{client.id}",
         details=f"Updated client {client.name}"
     )
+    await db.commit()
+    await db.refresh(client)
     return client
 
 @router.delete("/{id}")
@@ -182,7 +184,6 @@ async def delete_client(id: int, db: AsyncSession = Depends(get_db), current_use
         raise HTTPException(status_code=404, detail="Client not found")
     name = client.name
     await db.delete(client)
-    await db.commit()
     await create_audit_log(
         db,
         admin_id=current_user.id,
@@ -190,5 +191,6 @@ async def delete_client(id: int, db: AsyncSession = Depends(get_db), current_use
         target=f"Client:{id}",
         details=f"Deleted client {name}"
     )
+    await db.commit()
     return {"status": "success", "message": f"Client {id} deleted"}
 

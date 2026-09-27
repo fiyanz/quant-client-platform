@@ -1,9 +1,18 @@
 import enum
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.core.clock import utcnow
 from app.db.base import Base
 
 
@@ -17,18 +26,38 @@ class LicenseStatus(str, enum.Enum):
     SUSPENDED = "suspended"
     REVOKED = "revoked"
     EXPIRED = "expired"
+    # Issued with a future starts_at. Kept separate from "active" so the
+    # validator can refuse trading before the licensed window opens.
+    NOT_STARTED = "not_started"
 
 class AccountType(str, enum.Enum):
     REAL = "real"
     DEMO = "demo"
+
+class ActionItemType(str, enum.Enum):
+    LICENSE_EXPIRING = "license_expiring"
+    LICENSE_EXPIRED = "license_expired"
+    MULTI_IP = "multi_ip"
+    EA_OUTDATED = "ea_outdated"
+    UNREGISTERED_ACCOUNT = "unregistered_account"
+
+class ActionItemStatus(str, enum.Enum):
+    OPEN = "open"
+    ACKNOWLEDGED = "acknowledged"
+    RESOLVED = "resolved"
+
+class ActionItemSeverity(str, enum.Enum):
+    CRITICAL = "critical"
+    WARNING = "warning"
+    INFO = "info"
 
 class Client(Base):
     __tablename__ = "clients"
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String, index=True)
     contact: Mapped[str] = mapped_column(String)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
     accounts = relationship("Account", back_populates="client")
 
 class Account(Base):
@@ -37,9 +66,8 @@ class Account(Base):
     account_number: Mapped[str] = mapped_column(String, index=True)
     broker_server: Mapped[str] = mapped_column(String)
     account_type: Mapped[str] = mapped_column(String)
-    ib_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     client_id: Mapped[int] = mapped_column(ForeignKey("clients.id"))
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     client = relationship("Client", back_populates="accounts")
     __table_args__ = (UniqueConstraint("account_number", "broker_server"),)
 
@@ -54,8 +82,8 @@ class License(Base):
     starts_at: Mapped[datetime] = mapped_column(DateTime)
     expires_at: Mapped[datetime] = mapped_column(DateTime)
     max_activations: Mapped[int] = mapped_column(Integer, default=1)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 class Release(Base):
     __tablename__ = "releases"
@@ -64,12 +92,12 @@ class Release(Base):
     min_supported: Mapped[str] = mapped_column(String)
     sha256_hash: Mapped[str] = mapped_column(String)
     revoked: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 class ValidationLog(Base):
     __tablename__ = "validation_logs"
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    timestamp: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    timestamp: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     account_number: Mapped[str] = mapped_column(String)
     broker_server: Mapped[str] = mapped_column(String)
     client_ip: Mapped[str] = mapped_column(String)
@@ -82,7 +110,7 @@ class AdminUser(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     username: Mapped[str] = mapped_column(String, unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"
@@ -91,4 +119,55 @@ class AuditLog(Base):
     action: Mapped[str] = mapped_column(String)
     target: Mapped[str] = mapped_column(String)
     details: Mapped[str] = mapped_column(String)
-    timestamp: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    timestamp: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+class AppSetting(Base):
+    """Runtime settings an operator can change without a redeploy.
+
+    These used to be mutated on the in-process ``Settings`` object, which meant
+    the kill switch -- the emergency stop for all trading -- silently reverted to
+    the environment value on every restart, and differed between workers. The
+    environment variable now only supplies the *initial* value; once a row exists
+    the database is authoritative.
+    """
+
+    __tablename__ = "app_settings"
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    value: Mapped[str] = mapped_column(String)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+class ActionItem(Base):
+    """A tracked issue surfaced on the dashboard's "Perlu Tindakan" panel.
+
+    The panel used to be recomputed from rolling windows on every request, so
+    three of its four categories evaporated on their own after 24 hours -- and the
+    one an operator cares about most ("renew this licence") disappeared the
+    moment they renewed it, leaving no trace that it had ever been flagged.
+
+    Items are therefore materialised here. Re-detecting the same condition bumps
+    ``occurrence_count`` and ``last_seen_at`` instead of creating a duplicate, and
+    when the condition stops holding the row is *resolved* rather than deleted,
+    so "what did I already handle?" stays answerable.
+    """
+
+    __tablename__ = "action_items"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    item_type: Mapped[str] = mapped_column(String, index=True)
+    # Natural identity of the condition, e.g. "license:42" or
+    # "account:77000001@ICMarkets-Live08".
+    item_key: Mapped[str] = mapped_column(String, index=True)
+    severity: Mapped[str] = mapped_column(String, default=ActionItemSeverity.WARNING)
+    title: Mapped[str] = mapped_column(String)
+    # JSON blob with whatever the UI needs to render this item.
+    detail: Mapped[str] = mapped_column(Text, default="{}")
+    status: Mapped[str] = mapped_column(String, default=ActionItemStatus.OPEN, index=True)
+    occurrence_count: Mapped[int] = mapped_column(Integer, default=1)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    acknowledged_by: Mapped[int | None] = mapped_column(ForeignKey("admin_users.id"), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    resolved_by: Mapped[int | None] = mapped_column(ForeignKey("admin_users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (UniqueConstraint("item_type", "item_key", name="uq_action_items_type_key"),)

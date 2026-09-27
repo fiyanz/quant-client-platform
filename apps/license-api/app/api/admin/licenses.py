@@ -1,10 +1,10 @@
-from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_admin, get_db
+from app.core.clock import utcnow
 from app.core.security import generate_license_key
 from app.models.models import AdminUser, License
 from app.schemas.license import (
@@ -25,7 +25,7 @@ async def list_licenses(db: AsyncSession = Depends(get_db), current_user: AdminU
 
 @router.post("", response_model=LicenseResponse)
 async def create_license(req: LicenseCreate, db: AsyncSession = Depends(get_db), current_user: AdminUser = Depends(get_current_admin)):
-    starts_at = datetime.utcnow()
+    starts_at = utcnow()
 
     expires_at = calculate_expiry(starts_at, req.duration_type, req.duration_value)
     
@@ -39,8 +39,7 @@ async def create_license(req: LicenseCreate, db: AsyncSession = Depends(get_db),
         expires_at=expires_at
     )
     db.add(lic)
-    await db.commit()
-    await db.refresh(lic)
+    await db.flush()  # assign the primary key without committing yet
     await create_audit_log(
         db,
         admin_id=current_user.id,
@@ -48,6 +47,8 @@ async def create_license(req: LicenseCreate, db: AsyncSession = Depends(get_db),
         target=f"License:{lic.id}",
         details=f"Issued key {lic.key} to Account #{lic.account_id} for {lic.duration_value} {lic.duration_type}"
     )
+    await db.commit()
+    await db.refresh(lic)
     return lic
 
 @router.get("/{id}", response_model=LicenseResponse)
@@ -64,9 +65,7 @@ async def patch_license(id: int, req: LicenseUpdate, db: AsyncSession = Depends(
         raise HTTPException(status_code=404, detail="License not found")
     if req.status is not None:
         lic.status = req.status
-    lic.updated_at = datetime.utcnow()
-    await db.commit()
-    await db.refresh(lic)
+    lic.updated_at = utcnow()
     await create_audit_log(
         db,
         admin_id=current_user.id,
@@ -74,6 +73,8 @@ async def patch_license(id: int, req: LicenseUpdate, db: AsyncSession = Depends(
         target=f"License:{lic.id}",
         details=f"Updated status of key {lic.key} to {lic.status}"
     )
+    await db.commit()
+    await db.refresh(lic)
     return lic
 
 @router.post("/{id}/renew", response_model=LicenseResponse)
@@ -82,7 +83,7 @@ async def renew_license(id: int, req: LicenseRenew, db: AsyncSession = Depends(g
     if not lic:
         raise HTTPException(status_code=404, detail="License not found")
     
-    now = datetime.utcnow()
+    now = utcnow()
     base_time = lic.expires_at if lic.expires_at and lic.expires_at > now else now
     lic.expires_at = calculate_expiry(base_time, req.duration_type, req.duration_value)
     lic.duration_type = req.duration_type
@@ -90,8 +91,6 @@ async def renew_license(id: int, req: LicenseRenew, db: AsyncSession = Depends(g
     lic.status = "active"
     lic.updated_at = now
 
-    await db.commit()
-    await db.refresh(lic)
     await create_audit_log(
         db,
         admin_id=current_user.id,
@@ -99,6 +98,8 @@ async def renew_license(id: int, req: LicenseRenew, db: AsyncSession = Depends(g
         target=f"License:{lic.id}",
         details=f"Renewed key {lic.key} for +{req.duration_value} {req.duration_type}"
     )
+    await db.commit()
+    await db.refresh(lic)
     return lic
 
 @router.delete("/{id}")
@@ -108,7 +109,6 @@ async def delete_license(id: int, db: AsyncSession = Depends(get_db), current_us
         raise HTTPException(status_code=404, detail="License not found")
     key = lic.key
     await db.delete(lic)
-    await db.commit()
     await create_audit_log(
         db,
         admin_id=current_user.id,
@@ -116,4 +116,5 @@ async def delete_license(id: int, db: AsyncSession = Depends(get_db), current_us
         target=f"License:{id}",
         details=f"Deleted license key {key}"
     )
+    await db.commit()
     return {"status": "success", "message": f"License {id} deleted"}

@@ -1,8 +1,10 @@
 {
   "protocol_version": "1",
+  "description": "Vektor uji kriptografi untuk License Validation Protocol v1. Dijalankan oleh apps/license-api/tests/test_protocol_vectors.py terhadap dua implementasi independen: server (app/core/security.py) dan port Python persis dari algoritma apps/ea-mt4/src/Include/Crypto/Hmac.mqh.",
   "vectors": [
     {
       "id": "vec-01",
+      "kind": "request",
       "description": "Standard valid request — account aktif, signature cocok",
       "license_key": "sk_test_aBcDeFgHiJkLmNoPqRsTuVwXyZ012345678",
       "request": {
@@ -15,39 +17,12 @@
         "nonce": "a1b2c3d4e5f6"
       },
       "expected_request_message": "12345678|1695000000|a1b2c3d4e5f6|ValburyAsia-Live|Valbury Asia Futures|3.50",
-      "expected_request_signature": "COMPUTE_AT_BUILD"
-    },
-    {
-      "id": "vec-02",
-      "description": "Response signature verification",
-      "license_key": "sk_test_aBcDeFgHiJkLmNoPqRsTuVwXyZ012345678",
-      "response": {
-        "status": "valid",
-        "expires_at": "2027-01-01T00:00:00Z",
-        "grace_hours": 24,
-        "nonce": "a1b2c3d4e5f6",
-        "server_time": 1695000005
-      },
-      "expected_response_message": "valid|2027-01-01T00:00:00Z|24|a1b2c3d4e5f6|1695000005",
-      "expected_response_signature": "COMPUTE_AT_BUILD"
-    },
-    {
-      "id": "vec-03",
-      "description": "HMAC-SHA256 basic — RFC 4231 compatible test",
-      "license_key": "key",
-      "message": "The quick brown fox jumps over the lazy dog",
-      "expected_hmac": "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8"
-    },
-    {
-      "id": "vec-04",
-      "description": "Empty message HMAC",
-      "license_key": "secret_key_123",
-      "message": "",
-      "expected_hmac": "COMPUTE_AT_BUILD"
+      "expected_request_signature": "1b7dfc2d769cec2bf2378ed523d1ea4722b1bc682150a4c15af82beb3fe1df7a"
     },
     {
       "id": "vec-05",
-      "description": "Akun broker berbeda",
+      "kind": "request",
+      "description": "Akun broker berbeda — license key terikat per akun",
       "license_key": "sk_test_SecondKeyForDifferentBroker99887766",
       "request": {
         "account": 88776655,
@@ -59,7 +34,187 @@
         "nonce": "f6e5d4c3b2a1"
       },
       "expected_request_message": "88776655|1700000000|f6e5d4c3b2a1|ICMarkets-Live08|International Capital Markets Pty Ltd|3.10",
-      "expected_request_signature": "COMPUTE_AT_BUILD"
+      "expected_request_signature": "050955d963fd3960be13a7a1c49308d135d675c4c5fbc3ff790cf9939b2275ae"
+    },
+    {
+      "id": "vec-06",
+      "kind": "request",
+      "description": "build_id tidak masuk pesan kanonikal",
+      "license_key": "sk_test_aBcDeFgHiJkLmNoPqRsTuVwXyZ012345678",
+      "request": {
+        "account": 12345678,
+        "server": "ValburyAsia-Live",
+        "company": "Valbury Asia Futures",
+        "ea_version": "3.50",
+        "build_id": "build_xyz_999",
+        "timestamp": 1695000000,
+        "nonce": "a1b2c3d4e5f6"
+      },
+      "expected_request_message": "12345678|1695000000|a1b2c3d4e5f6|ValburyAsia-Live|Valbury Asia Futures|3.50",
+      "expected_request_signature": "1b7dfc2d769cec2bf2378ed523d1ea4722b1bc682150a4c15af82beb3fe1df7a"
+    },
+    {
+      "id": "vec-02",
+      "kind": "response",
+      "description": "Response signature — lisensi valid (expires_at = Unix epoch)",
+      "license_key": "sk_test_aBcDeFgHiJkLmNoPqRsTuVwXyZ012345678",
+      "response": {
+        "status": "valid",
+        "expires_at": 1798761600,
+        "grace_hours": 24,
+        "nonce": "a1b2c3d4e5f6",
+        "server_time": 1695000005
+      },
+      "expected_response_message": "valid|1798761600|24|a1b2c3d4e5f6|1695000005",
+      "expected_response_signature": "c837b4032b084ac6bfa3d6ad02edfe3bae6fc4d48b559636b1d53b1aeb8c46d5"
+    },
+    {
+      "id": "vec-07",
+      "kind": "response",
+      "description": "Response signature — status non-valid tetap ditandatangani",
+      "license_key": "sk_test_aBcDeFgHiJkLmNoPqRsTuVwXyZ012345678",
+      "response": {
+        "status": "revoked",
+        "expires_at": 1798761600,
+        "grace_hours": 24,
+        "nonce": "a1b2c3d4e5f6",
+        "server_time": 1695000005
+      },
+      "expected_response_message": "revoked|1798761600|24|a1b2c3d4e5f6|1695000005",
+      "expected_response_signature": "076d2f0809aa6dce2b56c90901b65910e735b7e2cc774ed90147384f7dd8ecf3"
+    },
+    {
+      "id": "vec-08",
+      "kind": "response",
+      "description": "Response signature — EA versi terlalu lama",
+      "license_key": "sk_test_aBcDeFgHiJkLmNoPqRsTuVwXyZ012345678",
+      "response": {
+        "status": "version_too_old",
+        "expires_at": 1798761600,
+        "grace_hours": 24,
+        "nonce": "a1b2c3d4e5f6",
+        "server_time": 1695000005
+      },
+      "expected_response_message": "version_too_old|1798761600|24|a1b2c3d4e5f6|1695000005",
+      "expected_response_signature": "35ad068cc8199cb3ea971bfaeac7966f93db2629e582f1470c6a8bbf9e8f864e"
+    },
+    {
+      "id": "vec-03",
+      "kind": "hmac",
+      "description": "HMAC-SHA256 dasar (vektor proyek, bukan test case RFC 4231)",
+      "license_key": "key",
+      "message": "The quick brown fox jumps over the lazy dog",
+      "expected_hmac": "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8"
+    },
+    {
+      "id": "vec-04",
+      "kind": "hmac",
+      "description": "HMAC-SHA256 dengan pesan kosong",
+      "license_key": "secret_key_123",
+      "message": "",
+      "expected_hmac": "9b69f7290a987600fb42ba83b3371175d57408e8df63d62cde47c6c82521c971"
+    },
+    {
+      "id": "vec-09",
+      "kind": "hmac",
+      "description": "Kunci < 64 byte -> di-zero-pad",
+      "license_key": "short_key",
+      "message": "boundary",
+      "expected_hmac": "42219605d74c36714b10ccd83400a19fe78f2e10851e487390096b5277a87ca4"
+    },
+    {
+      "id": "vec-10",
+      "kind": "hmac",
+      "description": "Kunci tepat 64 byte -> tanpa hash",
+      "license_key": "KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK",
+      "message": "boundary",
+      "expected_hmac": "8ae270b59d0aedce093efda5c7952b5cabfa8b6f1c52bd8f778e2802b5372e0d"
+    },
+    {
+      "id": "vec-11",
+      "kind": "hmac",
+      "description": "Kunci > 64 byte -> di-hash lalu di-zero-pad",
+      "license_key": "KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK",
+      "message": "boundary",
+      "expected_hmac": "da05861f8827881959c956a7a1e097f4f0a4ed459ca11c22cf1e7f3a40bc235c"
+    },
+    {
+      "id": "vec-12",
+      "kind": "hmac",
+      "description": "Kunci sangat panjang (200 byte) -> di-hash",
+      "license_key": "KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK",
+      "message": "boundary",
+      "expected_hmac": "fcd149f35e29fbb49751d4193d3eac9aaf478e5367b2535f177499e1a3492dfb"
+    },
+    {
+      "id": "vec-13",
+      "kind": "hmac",
+      "description": "Key & message non-ASCII (UTF-8)",
+      "license_key": "ünïcödé-këy-ñ",
+      "message": "ünïcödé message",
+      "expected_hmac": "1c42a095a64155fcd3fba4ae528986fe8580932e058c1319b1b266ebf12a9a8e"
+    },
+    {
+      "id": "vec-14",
+      "kind": "response",
+      "description": "Response signature — lisensi kedaluwarsa",
+      "license_key": "sk_test_aBcDeFgHiJkLmNoPqRsTuVwXyZ012345678",
+      "response": {
+        "status": "expired",
+        "expires_at": 1798761600,
+        "grace_hours": 24,
+        "nonce": "a1b2c3d4e5f6",
+        "server_time": 1695000005
+      },
+      "expected_response_message": "expired|1798761600|24|a1b2c3d4e5f6|1695000005",
+      "expected_response_signature": "a803fb44d53e06d8f70d1d9221155cceaffdca2580b131bc487aa9d37afec3ab"
+    },
+    {
+      "id": "vec-15",
+      "kind": "response",
+      "description": "Response signature — lisensi ditangguhkan",
+      "license_key": "sk_test_aBcDeFgHiJkLmNoPqRsTuVwXyZ012345678",
+      "response": {
+        "status": "suspended",
+        "expires_at": 1798761600,
+        "grace_hours": 24,
+        "nonce": "a1b2c3d4e5f6",
+        "server_time": 1695000005
+      },
+      "expected_response_message": "suspended|1798761600|24|a1b2c3d4e5f6|1695000005",
+      "expected_response_signature": "9ed054f2d7b9c38391ec23ae7411921d886c106ea6e143fa5cd7bc9b8f263207"
+    },
+    {
+      "id": "vec-16",
+      "kind": "response",
+      "description": "Response signature — lisensi belum mulai berlaku (starts_at di masa depan)",
+      "license_key": "sk_test_aBcDeFgHiJkLmNoPqRsTuVwXyZ012345678",
+      "response": {
+        "status": "not_started",
+        "expires_at": 1798761600,
+        "grace_hours": 24,
+        "nonce": "a1b2c3d4e5f6",
+        "server_time": 1695000005
+      },
+      "expected_response_message": "not_started|1798761600|24|a1b2c3d4e5f6|1695000005",
+      "expected_response_signature": "f03875f7f4b973bbf151ccf2f63bd9c8bed2ec6d4c40c39cbc5a969875d3c310"
+    },
+    {
+      "id": "vec-17",
+      "kind": "request",
+      "description": "Permintaan dari EA MetaTrader 5 — suffix -mt5 memisahkan platform di dashboard tanpa mengubah Protokol v1",
+      "license_key": "sk_test_aBcDeFgHiJkLmNoPqRsTuVwXyZ012345678",
+      "request": {
+        "account": 12345678,
+        "server": "ValburyAsia-Live",
+        "company": "Valbury Asia Futures",
+        "ea_version": "3.20-mt5",
+        "build_id": "",
+        "timestamp": 1695000000,
+        "nonce": "a1b2c3d4e5f6"
+      },
+      "expected_request_message": "12345678|1695000000|a1b2c3d4e5f6|ValburyAsia-Live|Valbury Asia Futures|3.20-mt5",
+      "expected_request_signature": "07a693f356c3ba3cc78124a27b6f9d263a87171d5ec00df5a2390e5132ee2f5b"
     }
   ]
 }

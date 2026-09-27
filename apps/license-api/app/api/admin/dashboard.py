@@ -1,15 +1,29 @@
+import logging
 import os
 import time
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import and_, desc, func, select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_admin, get_db
-from app.core.config import settings
-from app.models.models import Account, AdminUser, Client, License, Release, ValidationLog
+from app.core.clock import utcnow
+from app.models.models import (
+    Account,
+    ActionItem,
+    ActionItemStatus,
+    ActionItemType,
+    AdminUser,
+    Client,
+    License,
+    Release,
+    ValidationLog,
+)
 from app.services import license_service
+
+logger = logging.getLogger("license-api.dashboard")
 
 router = APIRouter()
 
@@ -29,8 +43,12 @@ async def get_system_status(
         t0 = time.perf_counter()
         await db.execute(text("SELECT 1"))
         db_latency_ms = round((time.perf_counter() - t0) * 1000, 2)
-    except Exception as e:
-        db_status = f"unhealthy ({str(e)})"
+    except SQLAlchemyError as e:
+        # Narrowed from a blind ``Exception``: the only statement in the block is
+        # a DB round-trip, so a driver/connection failure is exactly what this
+        # probe reports. Anything else should surface as a 500 instead of being
+        # mislabelled a database problem.
+        db_status = f"unhealthy ({e!s})"
 
     # Last backup check
     last_backup_time = None
@@ -40,7 +58,7 @@ async def get_system_status(
         if files:
             latest_file = max(files, key=os.path.getmtime)
             mtime = os.path.getmtime(latest_file)
-            last_backup_time = datetime.utcfromtimestamp(mtime).isoformat() + "Z"
+            last_backup_time = datetime.fromtimestamp(mtime, tz=UTC).isoformat().replace("+00:00", "Z")
 
     return {
         "api": {
@@ -54,8 +72,8 @@ async def get_system_status(
             "latency_ms": db_latency_ms,
         },
         "last_backup": last_backup_time or "Automated 03:00 UTC",
-        "kill_switch": license_service.get_kill_switch(),
-        "server_time_utc": datetime.utcnow().isoformat() + "Z"
+        "kill_switch": await license_service.get_kill_switch(db),
+        "server_time_utc": utcnow().isoformat() + "Z"
     }
 
 
@@ -67,164 +85,69 @@ async def get_action_needed(
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = Depends(get_current_admin)
 ):
-    now = datetime.utcnow()
-    in_7_days = now + timedelta(days=7)
-    past_24h = now - timedelta(hours=24)
-    past_1h = now - timedelta(hours=1)
+    """Panel "Perlu Tindakan".
 
-    # 1. Licenses expiring in <= 7 days
-    exp_stmt = (
-        select(
-            License,
-            Account.account_number,
-            Account.broker_server,
-            Client.name.label("client_name")
-        )
-        .join(Account, License.account_id == Account.id)
-        .outerjoin(Client, Account.client_id == Client.id)
-        .where(
-            License.status == "active",
-            License.expires_at >= now,
-            License.expires_at <= in_7_days
-        )
-        .order_by(License.expires_at.asc())
-    )
-    exp_res = await db.execute(exp_stmt)
-    expiring_licenses = []
-    for lic, acc_num, server, client_name in exp_res.all():
-        diff_days = max(0, (lic.expires_at - now).days)
-        expiring_licenses.append({
-            "id": lic.id,
-            "key": lic.key,
-            "account_number": acc_num,
-            "broker_server": server,
-            "client_name": client_name or f"Account #{acc_num}",
-            "expires_at": lic.expires_at.isoformat(),
-            "days_left": diff_days
-        })
+    This used to recompute everything from rolling windows on every request, so
+    most categories expired on their own after 24 hours -- and "renew this
+    licence" vanished the moment it was renewed, leaving no trace that it had
+    ever been flagged.
 
-    # 2. Anomalies: Multi-IP in 24 hours per account
-    multi_ip_stmt = (
-        select(
-            ValidationLog.account_number,
-            func.count(func.distinct(ValidationLog.client_ip)).label("ip_count")
-        )
-        .where(ValidationLog.timestamp >= past_24h)
-        .group_by(ValidationLog.account_number)
-        .having(func.count(func.distinct(ValidationLog.client_ip)) > 1)
-    )
-    multi_ip_res = await db.execute(multi_ip_stmt)
-    anomalies = []
-    for acc_num, ip_count in multi_ip_res.all():
-        # Get client name
-        c_stmt = (
-            select(Client.name)
-            .join(Account, Account.client_id == Client.id)
-            .where(Account.account_number == acc_num)
-        )
-        c_name = (await db.execute(c_stmt)).scalar_one_or_none()
+    Conditions are now materialised into ``action_items`` with an explicit
+    lifecycle. This endpoint keeps its old response shape as an adapter so the
+    dashboard keeps working, but the authoritative data (status, when handled,
+    by whom) comes from the stored rows.
+    """
+    from app.services import action_detector, action_items
 
-        # Get unique IPs
-        ips_res = await db.execute(
-            select(ValidationLog.client_ip)
-            .where(
-                ValidationLog.account_number == acc_num,
-                ValidationLog.timestamp >= past_24h
+    sync_result = await action_items.sync(db, await action_detector.detect(db))
+    if any(sync_result.values()):
+        logger.info("action-needed sync: %s", sync_result)
+
+    items = list(
+        (
+            await db.scalars(
+                select(ActionItem)
+                .where(ActionItem.status != ActionItemStatus.RESOLVED)
+                .order_by(ActionItem.last_seen_at.desc(), ActionItem.id.desc())
             )
-            .distinct()
-        )
-        unique_ips = [r[0] for r in ips_res.all() if r[0]]
-
-        anomalies.append({
-            "type": "multi_ip",
-            "account_number": acc_num,
-            "client_name": c_name or f"Account #{acc_num}",
-            "ip_count": ip_count,
-            "unique_ips": unique_ips,
-            "message": f"Lisensi akun {acc_num} dipakai dari {ip_count} IP berbeda dalam 24 jam"
-        })
-
-    # Spike in rejections in last 1 hour
-    spike_stmt = (
-        select(func.count(ValidationLog.id))
-        .where(
-            ValidationLog.timestamp >= past_1h,
-            ValidationLog.result == "rejected"
-        )
+        ).all()
     )
-    spike_count = (await db.execute(spike_stmt)).scalar_one()
-    if spike_count >= 5:
-        anomalies.append({
-            "type": "rejection_spike",
-            "count": spike_count,
-            "message": f"Lonjakan {spike_count} penolakan validasi dalam 1 jam terakhir"
-        })
-
-    # 3. EA below min_supported attempting validation
-    outdated_stmt = (
-        select(
-            ValidationLog.account_number,
-            ValidationLog.ea_version,
-            ValidationLog.broker_server,
-            func.count(ValidationLog.id).label("attempts"),
-            func.max(ValidationLog.timestamp).label("last_attempt")
-        )
-        .where(
-            ValidationLog.timestamp >= past_24h,
-            ValidationLog.rejection_reason == "Versi terlalu lama"
-        )
-        .group_by(ValidationLog.account_number, ValidationLog.ea_version, ValidationLog.broker_server)
+    cutoff = utcnow() - timedelta(days=action_items.RESOLVED_VISIBLE_DAYS)
+    resolved = list(
+        (
+            await db.scalars(
+                select(ActionItem)
+                .where(
+                    ActionItem.status == ActionItemStatus.RESOLVED,
+                    ActionItem.resolved_at.is_not(None),
+                    ActionItem.resolved_at >= cutoff,
+                )
+                .order_by(ActionItem.resolved_at.desc())
+            )
+        ).all()
     )
-    outdated_res = await db.execute(outdated_stmt)
-    outdated_ea = []
-    for acc_num, ea_ver, server, count, last_time in outdated_res.all():
-        outdated_ea.append({
-            "account_number": acc_num,
-            "broker_server": server,
-            "ea_version": ea_ver,
-            "attempts": count,
-            "last_attempt": last_time.isoformat() if last_time else None
-        })
 
-    # 4. Unregistered accounts repeatedly validating (calon klien atau tanpa izin)
-    unreg_stmt = (
-        select(
-            ValidationLog.account_number,
-            ValidationLog.broker_server,
-            func.count(ValidationLog.id).label("attempts"),
-            func.max(ValidationLog.client_ip).label("last_ip"),
-            func.max(ValidationLog.timestamp).label("last_attempt")
-        )
-        .where(
-            ValidationLog.rejection_reason == "Akun tidak terdaftar"
-        )
-        .group_by(ValidationLog.account_number, ValidationLog.broker_server)
-        .having(func.count(ValidationLog.id) >= 2)
-    )
-    unreg_res = await db.execute(unreg_stmt)
-    unregistered_accounts = []
-    for acc_num, server, count, last_ip, last_time in unreg_res.all():
-        unregistered_accounts.append({
-            "account_number": acc_num,
-            "broker_server": server,
-            "attempts": count,
-            "last_ip": last_ip,
-            "last_attempt": last_time.isoformat() if last_time else None
-        })
-
-    total_actions = (
-        len(expiring_licenses)
-        + len(anomalies)
-        + len(outdated_ea)
-        + len(unregistered_accounts)
-    )
+    by_type: dict[str, list[dict]] = {}
+    for item in items:
+        by_type.setdefault(item.item_type, []).append(action_items.to_payload(item))
 
     return {
-        "total_actions": total_actions,
-        "expiring_licenses": expiring_licenses,
-        "anomalies": anomalies,
-        "outdated_ea": outdated_ea,
-        "unregistered_accounts": unregistered_accounts,
+        "total_actions": len(items),
+        "open_count": sum(1 for i in items if i.status == ActionItemStatus.OPEN),
+        "acknowledged_count": sum(1 for i in items if i.status == ActionItemStatus.ACKNOWLEDGED),
+        "resolved_count": len(resolved),
+        "expiring_licenses": by_type.get(ActionItemType.LICENSE_EXPIRING, []),
+        "expired_licenses": by_type.get(ActionItemType.LICENSE_EXPIRED, []),
+        "anomalies": by_type.get(ActionItemType.MULTI_IP, []),
+        "outdated_ea": by_type.get(ActionItemType.EA_OUTDATED, []),
+        "unregistered_accounts": by_type.get(ActionItemType.UNREGISTERED_ACCOUNT, []),
+        "open": [
+            action_items.to_payload(i) for i in items if i.status == ActionItemStatus.OPEN
+        ],
+        "acknowledged": [
+            action_items.to_payload(i) for i in items if i.status == ActionItemStatus.ACKNOWLEDGED
+        ],
+        "resolved_recently": [action_items.to_payload(i) for i in resolved],
     }
 
 
@@ -236,8 +159,11 @@ async def get_stats(
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = Depends(get_current_admin)
 ):
-    now = datetime.utcnow()
-    start_of_today = datetime(now.year, now.month, now.day)
+    now = utcnow()
+    # Naive on purpose -- ``utcnow()`` is naive UTC because the timestamp columns
+    # are ``timestamp without time zone`` and asyncpg rejects aware values, so
+    # the DTZ001 warning does not apply here (see app/core/clock.py).
+    start_of_today = datetime(now.year, now.month, now.day)  # noqa: DTZ001
     in_7_days = now + timedelta(days=7)
 
     # 1. Active Licenses
@@ -337,63 +263,63 @@ async def get_trend(
     db: AsyncSession = Depends(get_db),
     current_user: AdminUser = Depends(get_current_admin)
 ):
-    now = datetime.utcnow()
-    points = []
+    """Bucket validation volume into 24 hourly or 7 daily points.
 
-    if time_range == "24h":
-        # 24 1-hour slots
-        start_time = now - timedelta(hours=23)
-        # Fetch logs in range
-        logs_res = await db.execute(
-            select(ValidationLog.timestamp, ValidationLog.result)
-            .where(ValidationLog.timestamp >= start_time)
-        )
-        logs = logs_res.all()
+    This used to select every matching row and filter it in Python, which meant a
+    dashboard load transferred the whole validation log for the window into
+    memory. The counts are now aggregated by PostgreSQL, and the query can use
+    ix_validation_logs_result_timestamp.
+    """
+    now = utcnow()
+    hourly = time_range == "24h"
 
-        for i in range(24):
-            slot_start = (start_time + timedelta(hours=i)).replace(minute=0, second=0, microsecond=0)
-            slot_end = slot_start + timedelta(hours=1)
-            hour_str = f"{slot_start.hour:02d}:00"
-
-            accepted_count = sum(1 for t, res in logs if t and slot_start <= t < slot_end and res == "active")
-            rejected_count = sum(1 for t, res in logs if t and slot_start <= t < slot_end and res != "active")
-
-            points.append({
-                "label": hour_str,
-                "timestamp": slot_start.isoformat(),
-                "accepted": accepted_count,
-                "rejected": rejected_count,
-                "total": accepted_count + rejected_count
-            })
+    if hourly:
+        # Anchor to the current hour so the buckets line up with real hours.
+        last_bucket = now.replace(minute=0, second=0, microsecond=0)
+        first_bucket = last_bucket - timedelta(hours=23)
+        bucket_expr = func.date_trunc("hour", ValidationLog.timestamp)
+        bucket_count = 24
+        step = timedelta(hours=1)
     else:
-        # 7 daily slots
-        start_date = (now - timedelta(days=6)).date()
-        logs_res = await db.execute(
-            select(ValidationLog.timestamp, ValidationLog.result)
-            .where(ValidationLog.timestamp >= datetime(start_date.year, start_date.month, start_date.day))
+        last_bucket = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        first_bucket = last_bucket - timedelta(days=6)
+        bucket_expr = func.date_trunc("day", ValidationLog.timestamp)
+        bucket_count = 7
+        step = timedelta(days=1)
+
+    rows = await db.execute(
+        select(
+            bucket_expr.label("bucket"),
+            func.count().filter(ValidationLog.result == "active").label("accepted"),
+            func.count().label("total"),
         )
-        logs = logs_res.all()
+        .where(
+            ValidationLog.timestamp >= first_bucket,
+            ValidationLog.timestamp < last_bucket + step,
+        )
+        .group_by(bucket_expr)
+    )
+    counts = {row.bucket: (row.accepted, row.total) for row in rows}
 
-        for i in range(7):
-            day_date = start_date + timedelta(days=i)
-            day_start = datetime(day_date.year, day_date.month, day_date.day)
-            day_end = day_start + timedelta(days=1)
-            day_str = day_date.strftime("%d %b")
-
-            accepted_count = sum(1 for t, res in logs if t and day_start <= t < day_end and res == "active")
-            rejected_count = sum(1 for t, res in logs if t and day_start <= t < day_end and res != "active")
-
-            points.append({
-                "label": day_str,
-                "timestamp": day_start.isoformat(),
-                "accepted": accepted_count,
-                "rejected": rejected_count,
-                "total": accepted_count + rejected_count
-            })
+    points = []
+    for index in range(bucket_count):
+        bucket_start = first_bucket + step * index
+        accepted, total = counts.get(bucket_start, (0, 0))
+        points.append({
+            "label": (
+                f"{bucket_start.hour:02d}:00"
+                if hourly
+                else bucket_start.strftime("%d %b")
+            ),
+            "timestamp": bucket_start.isoformat(),
+            "accepted": accepted,
+            "rejected": total - accepted,
+            "total": total,
+        })
 
     return {
         "range": time_range,
-        "points": points
+        "points": points,
     }
 
 

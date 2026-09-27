@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,8 +11,20 @@ from app.services.admin_service import create_audit_log
 router = APIRouter()
 
 @router.get("", response_model=list[AccountResponse])
-async def list_accounts(db: AsyncSession = Depends(get_db), current_user: AdminUser = Depends(get_current_admin)):
-    result = await db.execute(select(Account).order_by(Account.id.desc()))
+async def list_accounts(
+    db: AsyncSession = Depends(get_db),
+    current_user: AdminUser = Depends(get_current_admin),
+    client_id: int | None = Query(None, ge=1, description="Filter by client"),
+):
+    """List accounts.
+
+    ``client_id`` used to be sent by the admin UI but silently ignored here, so
+    the "Filter by client" dropdown had no effect at all.
+    """
+    stmt = select(Account).order_by(Account.id.desc())
+    if client_id is not None:
+        stmt = stmt.where(Account.client_id == client_id)
+    result = await db.execute(stmt)
     return result.scalars().all()
 
 @router.post("", response_model=AccountResponse)
@@ -39,10 +51,17 @@ async def create_account(req: AccountCreate, db: AsyncSession = Depends(get_db),
         account_number=req.account_number.strip(),
         broker_server=req.broker_server.strip(),
         account_type=req.account_type,
-        ib_verified=req.ib_verified,
         client_id=req.client_id
     )
     db.add(acc)
+    await db.flush()  # assign the primary key without committing yet
+    await create_audit_log(
+        db,
+        admin_id=current_user.id,
+        action="CREATE_ACCOUNT",
+        target=f"Account:{acc.id}",
+        details=f"Created account {acc.account_number} ({acc.broker_server}) for Client #{acc.client_id}"
+    )
     try:
         await db.commit()
     except IntegrityError:
@@ -52,13 +71,6 @@ async def create_account(req: AccountCreate, db: AsyncSession = Depends(get_db),
             detail=f"Nomor akun '{req.account_number}' pada broker '{req.broker_server}' sudah terdaftar."
         )
     await db.refresh(acc)
-    await create_audit_log(
-        db,
-        admin_id=current_user.id,
-        action="CREATE_ACCOUNT",
-        target=f"Account:{acc.id}",
-        details=f"Created account {acc.account_number} ({acc.broker_server}) for Client #{acc.client_id}"
-    )
     return acc
 
 @router.get("/{id}", response_model=AccountResponse)
@@ -75,17 +87,15 @@ async def update_account(id: int, req: AccountUpdate, db: AsyncSession = Depends
         raise HTTPException(status_code=404, detail="Account not found")
     if req.account_type is not None:
         acc.account_type = req.account_type
-    if req.ib_verified is not None:
-        acc.ib_verified = req.ib_verified
-    await db.commit()
-    await db.refresh(acc)
     await create_audit_log(
         db,
         admin_id=current_user.id,
         action="UPDATE_ACCOUNT",
         target=f"Account:{acc.id}",
-        details=f"Updated account {acc.account_number} (ib_verified: {acc.ib_verified}, type: {acc.account_type})"
+        details=f"Updated account {acc.account_number} (type: {acc.account_type})"
     )
+    await db.commit()
+    await db.refresh(acc)
     return acc
 
 @router.delete("/{id}")
@@ -95,7 +105,6 @@ async def delete_account(id: int, db: AsyncSession = Depends(get_db), current_us
         raise HTTPException(status_code=404, detail="Account not found")
     acc_num = acc.account_number
     await db.delete(acc)
-    await db.commit()
     await create_audit_log(
         db,
         admin_id=current_user.id,
@@ -103,4 +112,5 @@ async def delete_account(id: int, db: AsyncSession = Depends(get_db), current_us
         target=f"Account:{id}",
         details=f"Deleted account {acc_num}"
     )
+    await db.commit()
     return {"status": "success", "message": f"Account {id} deleted"}
