@@ -69,7 +69,17 @@ class Account(Base):
     client_id: Mapped[int] = mapped_column(ForeignKey("clients.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     client = relationship("Client", back_populates="accounts")
+    licenses = relationship("License", back_populates="account")
     __table_args__ = (UniqueConstraint("account_number", "broker_server"),)
+
+    @property
+    def client_name(self) -> str | None:
+        """Resolved on the server so the UI never has to join clients itself.
+
+        Requires ``client`` to be eager-loaded; touching it lazily inside an
+        async request would raise MissingGreenlet.
+        """
+        return self.client.name if self.client else None
 
 class License(Base):
     __tablename__ = "licenses"
@@ -84,6 +94,54 @@ class License(Base):
     max_activations: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    # The account number and the client name both live two joins away. Without
+    # this the license endpoints could only return an opaque account id, and the
+    # UI had to reassemble the identity itself.
+    account: Mapped[Account] = relationship("Account", back_populates="licenses")
+
+    @property
+    def account_number(self) -> str | None:
+        return self.account.account_number if self.account else None
+
+    @property
+    def broker_server(self) -> str | None:
+        return self.account.broker_server if self.account else None
+
+    @property
+    def client_name(self) -> str | None:
+        """The name of the client this account belongs to.
+
+        A license list that only carried ``account_id`` left the operator unable
+        to tell whose key they were looking at, and the UI had to rebuild the
+        identity from separate requests. Same eager-loading caveat as
+        ``Account.client_name``.
+        """
+        return self.account.client_name if self.account else None
+
+class LicenseActivation(Base):
+    """One installation (terminal) that a license has been used from.
+
+    Enforces ``licenses.max_activations``. The UniqueConstraint is what makes
+    "the same terminal never consumes a second slot" a database guarantee rather
+    than application logic, so two concurrent validations cannot race into two
+    rows for one terminal.
+
+    ``terminal_id`` is supplied by the EA and is only as trustworthy as the
+    signature over it: it stops an EA from being copied around by accident, and
+    makes deliberate sharing visible, but a client holding the key can still
+    sign a different id on purpose. This is a licensing control, not a lock.
+    """
+
+    __tablename__ = "license_activations"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    license_id: Mapped[int] = mapped_column(
+        ForeignKey("licenses.id", ondelete="CASCADE")
+    )
+    terminal_id: Mapped[str] = mapped_column(String(64))
+    platform: Mapped[str] = mapped_column(String(16), default="mt4")
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    __table_args__ = (UniqueConstraint("license_id", "terminal_id"),)
 
 class Release(Base):
     __tablename__ = "releases"

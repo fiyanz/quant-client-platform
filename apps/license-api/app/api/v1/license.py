@@ -21,7 +21,7 @@ from app.core.security import (
 )
 from app.models.models import Account, LicenseStatus
 from app.schemas.license import ValidateRequest, ValidateResponse
-from app.services import app_settings, license_service
+from app.services import activations, app_settings, license_service
 from app.services.nonce_store import claim_nonce
 
 router = APIRouter()
@@ -84,12 +84,25 @@ async def validate_license(
         raise HTTPException(status_code=403, detail="License not found")
 
     # 6. Check Signature
-    if not signature or not verify_request_signature(req.account, req.timestamp, req.nonce, req.server, req.company, req.ea_version, license_obj.key, signature):
+    if not signature or not verify_request_signature(req.account, req.timestamp, req.nonce, req.server, req.company, req.ea_version, req.terminal_id, license_obj.key, signature):
         await license_service.log_validation(db, req.account, req.server, client_ip, req.ea_version, "rejected", "Signature salah")
         raise HTTPException(status_code=401, detail="Invalid signature")
 
     # 7. Check License Expiration & Status
     lic_status, reason = license_service.check_status(license_obj)
+
+    # 7b. Terminal activation limit (protocol v2)
+    # Only for an otherwise-usable license: a suspended or expired key must not
+    # burn its clients' slots while it is unusable, or unsuspending it would find
+    # every terminal already registered. The signature is verified above, so by
+    # here the caller demonstrably holds this license's key.
+    if lic_status == LicenseStatus.ACTIVE:
+        outcome = await activations.register(
+            db, license_obj.id, req.terminal_id, req.ea_version
+        )
+        if not outcome.allowed:
+            lic_status = "activation_limit"
+            reason = f"Batas {outcome.limit} terminal sudah tercapai"
 
     # 8. Check EA Version Support
     min_version = await license_service.get_min_version(db)

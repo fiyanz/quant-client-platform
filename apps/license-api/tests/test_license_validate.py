@@ -40,18 +40,26 @@ def new_nonce() -> str:
     return uuid.uuid4().hex
 
 
+# Protocol v2: the terminal id is part of the signed message, so the helper below
+# builds the string literally rather than calling build_request_message(). If the
+# server-side builder ever drifts, these tests fail instead of agreeing with it.
+# The independent cross-check against the MQL port lives in test_protocol_vectors.
+TERMINAL_ID = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"
+
+
 def build_body_and_headers(
     key: str,
     account: int,
     nonce: str,
     timestamp: int,
     ea_version: str = EA_VERSION,
+    terminal_id: str = TERMINAL_ID,
 ) -> tuple[dict, dict]:
     """Reproduce exactly what the MQL4 EA sends.
 
     `account` is a bare JSON number, matching AccountInfoInteger() output.
     """
-    message = f"{account}|{timestamp}|{nonce}|{SERVER}|{COMPANY}|{ea_version}"
+    message = f"{account}|{timestamp}|{nonce}|{SERVER}|{COMPANY}|{ea_version}|{terminal_id}"
     body = {
         "account": account,
         "timestamp": timestamp,
@@ -59,6 +67,7 @@ def build_body_and_headers(
         "server": SERVER,
         "company": COMPANY,
         "ea_version": ea_version,
+        "terminal_id": terminal_id,
     }
     return body, {SIGNATURE_HEADER: compute_hmac_sha256(key, message)}
 
@@ -183,7 +192,8 @@ async def test_validate_accepts_signature_in_body_as_fallback(client: AsyncClien
     body, _ = build_body_and_headers(license_key_for(account), account, nonce, timestamp)
     body["account"] = str(account)  # the string form is equally acceptable
     body["signature"] = compute_hmac_sha256(
-        license_key_for(account), f"{account}|{timestamp}|{nonce}|{SERVER}|{COMPANY}|{EA_VERSION}"
+        license_key_for(account),
+        f"{account}|{timestamp}|{nonce}|{SERVER}|{COMPANY}|{EA_VERSION}|{TERMINAL_ID}",
     )
 
     resp = await client.post("/v1/license/validate", json=body)

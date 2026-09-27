@@ -26,8 +26,11 @@ def test_verify_signature():
     server = "Broker-Server"
     company = "Broker"
     ea_version = "1.0.0"
-    
-    msg = f"{account}|{timestamp}|{nonce}|{server}|{company}|{ea_version}"
+    terminal_id = "a1b2c3d4e5f6a1b2"
+
+    msg = f"{account}|{timestamp}|{nonce}|{server}|{company}|{ea_version}|{terminal_id}"
     sig = compute_hmac_sha256(license_key, msg)
-    
-    assert verify_request_signature(account, timestamp, nonce, server, company, ea_version, license_key, sig) == True
+
+    assert verify_request_signature(
+        account, timestamp, nonce, server, company, ea_version, terminal_id, license_key, sig
+    ) == True

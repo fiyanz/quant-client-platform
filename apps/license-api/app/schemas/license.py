@@ -3,6 +3,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.core.protocol import TERMINAL_ID_MAX_LENGTH
+
 # `duration_type` used to be a free-form string. A typo such as "monthely" fell
 # through every branch of calculate_expiry(), which then returned `starts_at`
 # unchanged -- silently producing a license that was already expired the moment
@@ -22,6 +24,29 @@ class LicenseCreate(BaseModel):
 
 class LicenseUpdate(BaseModel):
     status: Literal["active", "suspended", "revoked"] | None = None
+    # Previously hardcoded to 1 at issue time and never readable, which made the
+    # "Max Terminals" label in the admin UI a promise the backend never checked.
+    max_activations: int | None = Field(default=None, ge=1, le=100)
+
+
+class LicenseActivationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    license_id: int
+    terminal_id: str
+    platform: str
+    first_seen_at: datetime
+    last_seen_at: datetime
+
+
+class LicenseActivationsResponse(BaseModel):
+    """Terminals a license is in use from, plus how the limit stands."""
+
+    license_id: int
+    max_activations: int
+    used: int
+    activations: list[LicenseActivationResponse]
 
 class LicenseRenew(BaseModel):
     duration_type: DurationType
@@ -33,6 +58,11 @@ class LicenseResponse(BaseModel):
 
     id: int
     account_id: int
+    # Resolved through the account, so the list tells the operator whose key this
+    # is instead of printing an internal id at them.
+    account_number: str | None = None
+    broker_server: str | None = None
+    client_name: str | None = None
     key: str
     status: str
     duration_type: str
@@ -50,6 +80,15 @@ class ValidateRequest(BaseModel):
     server: str
     company: str
     ea_version: str
+    # Protocol v2. Required, and part of the signed message, so it is the only
+    # thing that makes ``max_activations`` enforceable: an unsigned field could
+    # simply be invented by whoever holds the license key.
+    terminal_id: str = Field(
+        min_length=8,
+        max_length=TERMINAL_ID_MAX_LENGTH,
+        pattern=r"^[0-9a-f]+$",
+        description="Stable hex id for this installation, derived by the EA from its data folder",
+    )
     # Protocol v1 carries the signature in the `X-Signature` header. The body field
     # is kept as an optional fallback for clients that cannot set custom headers.
     signature: str | None = None

@@ -11,6 +11,7 @@ from jwt import InvalidTokenError
 
 from app.core import token_revocation
 from app.core.config import settings
+from app.core.protocol import build_request_message
 
 JWT_ALGORITHM = "HS256"
 JWT_ISSUER = "ea-platform-license-api"
@@ -25,8 +26,8 @@ _DUMMY_PASSWORD_HASH = bcrypt.hashpw(b"not-a-real-password", bcrypt.gensalt())
 def compute_hmac_sha256(key: str, message: str) -> str:
     return hmac.new(key.encode(), message.encode(), hashlib.sha256).hexdigest()
 
-def verify_request_signature(account: str, timestamp: int, nonce: str, server: str, company: str, ea_version: str, license_key: str, provided_signature: str) -> bool:
-    message = f"{account}|{timestamp}|{nonce}|{server}|{company}|{ea_version}"
+def verify_request_signature(account: str, timestamp: int, nonce: str, server: str, company: str, ea_version: str, terminal_id: str, license_key: str, provided_signature: str) -> bool:
+    message = build_request_message(account, timestamp, nonce, server, company, ea_version, terminal_id)
     expected = compute_hmac_sha256(license_key, message)
     return hmac.compare_digest(expected, provided_signature)
 

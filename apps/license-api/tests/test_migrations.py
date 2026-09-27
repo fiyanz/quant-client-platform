@@ -35,13 +35,14 @@ EXPECTED_TABLES = {
     "validation_logs",
     "audit_logs",
     "action_items",
+    "license_activations",
 }
 VALIDATION_LOG_INDEXES = {
     "ix_validation_logs_timestamp",
     "ix_validation_logs_account_timestamp",
     "ix_validation_logs_result_timestamp",
 }
-HEAD_REVISION = "0005_action_items"
+HEAD_REVISION = "0006_license_activations"
 
 
 def _admin_url(url: str) -> str:

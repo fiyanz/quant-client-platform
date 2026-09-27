@@ -1,8 +1,15 @@
-"""Canonical, wire-level constants for License Validation Protocol v1.
+"""Canonical, wire-level constants for License Validation Protocol v2.
 
-The values here are what the MT4 EA actually sees on the network. They are kept
-separate from the internal vocabulary persisted in the database (``LicenseStatus``)
-so that renaming an internal status can never silently break deployed EA builds.
+The values here are what the EA actually sees on the network. They are kept
+separate from the internal vocabulary persisted in the database
+(``LicenseStatus``) so that renaming an internal status can never silently break
+deployed EA builds.
+
+v2 appends ``terminal_id`` to the signed request message, which is what makes
+``licenses.max_activations`` enforceable -- an unsigned field could simply be
+made up by anyone holding the license key. Protocol v1 is deliberately not
+supported: it had no terminal identity, and nothing validated successfully under
+it, so there is no deployed build to keep working.
 
 See ``docs/protocol.md`` for the normative specification.
 """
@@ -14,6 +21,7 @@ STATUS_SUSPENDED = "suspended"
 STATUS_REVOKED = "revoked"
 STATUS_VERSION_TOO_OLD = "version_too_old"
 STATUS_NOT_STARTED = "not_started"
+STATUS_ACTIVATION_LIMIT = "activation_limit_reached"
 
 # Internal/domain status -> wire status. Keys are plain strings on purpose: the
 # model layer stores ``str`` columns, and ``LicenseStatus`` is a ``str`` enum, so
@@ -25,14 +33,18 @@ _WIRE_STATUS_BY_INTERNAL = {
     "revoked": STATUS_REVOKED,
     "rejected": STATUS_VERSION_TOO_OLD,
     "not_started": STATUS_NOT_STARTED,
+    "activation_limit": STATUS_ACTIVATION_LIMIT,
 }
 
 # --- Request constraints ---
 MIN_NONCE_LENGTH = 12
 DEFAULT_MIN_EA_VERSION = "1.0.0"
+# The EA derives this from its own data folder, so it is a short fixed-width hex
+# string. Bounded so a client cannot inflate a row in license_activations.
+TERMINAL_ID_MAX_LENGTH = 64
 
 # --- Transport ---
-# Protocol v1 carries the request signature in this header. The JSON body keeps
+# Protocol v2 carries the request signature in this header. The JSON body keeps
 # a `signature` field as a fallback for clients that cannot set custom headers.
 SIGNATURE_HEADER = "X-Signature"
 
@@ -43,8 +55,26 @@ SIGNATURE_HEADER = "X-Signature"
 WIRE_STATUSES = frozenset(_WIRE_STATUS_BY_INTERNAL.values())
 
 
+def build_request_message(
+    account: object,
+    timestamp: int,
+    nonce: str,
+    server: str,
+    company: str,
+    ea_version: str,
+    terminal_id: str,
+) -> str:
+    """The exact string both sides HMAC.
+
+    Field order is normative and must match the EA byte for byte. ``terminal_id``
+    goes last so the format stays a strict extension of v1's six fields, which
+    keeps the MQL change to a single appended field.
+    """
+    return f"{account}|{timestamp}|{nonce}|{server}|{company}|{ea_version}|{terminal_id}"
+
+
 def to_wire_status(internal_status: str) -> str:
-    """Translate an internal license status into the protocol v1 wire value.
+    """Translate an internal license status into the protocol v2 wire value.
 
     Unknown values are passed through unchanged so that a newly added internal
     status surfaces visibly in the EA log instead of being silently downgraded

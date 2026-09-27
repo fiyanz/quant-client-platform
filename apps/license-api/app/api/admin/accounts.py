@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_current_admin, get_db
 from app.models.models import Account, AdminUser, Client
@@ -9,6 +10,13 @@ from app.schemas.account import AccountCreate, AccountResponse, AccountUpdate
 from app.services.admin_service import create_audit_log
 
 router = APIRouter()
+
+async def _fetch_account(db: AsyncSession, account_id: int) -> Account | None:
+    """Re-read an account with its client loaded, for responses that need it."""
+    return await db.scalar(
+        select(Account).options(selectinload(Account.client)).where(Account.id == account_id)
+    )
+
 
 @router.get("", response_model=list[AccountResponse])
 async def list_accounts(
@@ -20,8 +28,11 @@ async def list_accounts(
 
     ``client_id`` used to be sent by the admin UI but silently ignored here, so
     the "Filter by client" dropdown had no effect at all.
+
+    ``client_name`` is resolved here rather than in the browser: the table used to
+    print the raw client_id, which told the operator nothing they could act on.
     """
-    stmt = select(Account).order_by(Account.id.desc())
+    stmt = select(Account).options(selectinload(Account.client)).order_by(Account.id.desc())
     if client_id is not None:
         stmt = stmt.where(Account.client_id == client_id)
     result = await db.execute(stmt)
@@ -70,19 +81,18 @@ async def create_account(req: AccountCreate, db: AsyncSession = Depends(get_db),
             status_code=409,
             detail=f"Nomor akun '{req.account_number}' pada broker '{req.broker_server}' sudah terdaftar."
         )
-    await db.refresh(acc)
-    return acc
+    return await _fetch_account(db, acc.id)
 
 @router.get("/{id}", response_model=AccountResponse)
 async def get_account(id: int, db: AsyncSession = Depends(get_db), current_user: AdminUser = Depends(get_current_admin)):
-    acc = await db.get(Account, id)
+    acc = await _fetch_account(db, id)
     if not acc:
         raise HTTPException(status_code=404, detail="Account not found")
     return acc
 
 @router.put("/{id}", response_model=AccountResponse)
 async def update_account(id: int, req: AccountUpdate, db: AsyncSession = Depends(get_db), current_user: AdminUser = Depends(get_current_admin)):
-    acc = await db.get(Account, id)
+    acc = await _fetch_account(db, id)
     if not acc:
         raise HTTPException(status_code=404, detail="Account not found")
     if req.account_type is not None:
@@ -95,12 +105,11 @@ async def update_account(id: int, req: AccountUpdate, db: AsyncSession = Depends
         details=f"Updated account {acc.account_number} (type: {acc.account_type})"
     )
     await db.commit()
-    await db.refresh(acc)
-    return acc
+    return await _fetch_account(db, acc.id)
 
 @router.delete("/{id}")
 async def delete_account(id: int, db: AsyncSession = Depends(get_db), current_user: AdminUser = Depends(get_current_admin)):
-    acc = await db.get(Account, id)
+    acc = await _fetch_account(db, id)
     if not acc:
         raise HTTPException(status_code=404, detail="Account not found")
     acc_num = acc.account_number

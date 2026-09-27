@@ -93,6 +93,9 @@ async def test_kill_switch_blocks_license_validation(client: AsyncClient, db_ses
         "server": "SomeBroker-Live",
         "company": "Some Broker",
         "ea_version": "3.10",
+        # Required since protocol v2. Without it Pydantic returns 422 and the
+        # request never reaches the kill-switch check inside the handler.
+        "terminal_id": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
     }
     validate = await client.post("/v1/license/validate", json=body)
     assert validate.status_code == 503

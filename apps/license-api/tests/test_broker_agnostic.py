@@ -64,9 +64,10 @@ async def test_onboard_accepts_any_broker(client: AsyncClient, admin_headers, se
     key = resp.json()["license"]["key"]
     nonce = "0" * 32
     timestamp = int(time.time())
-    message = f"51000001|{timestamp}|{nonce}|{server}|{company}|3.20"
+    terminal_id = "b1b2c3d4e5f6b1b2"
+    message = f"51000001|{timestamp}|{nonce}|{server}|{company}|3.20|{terminal_id}"
     assert verify_request_signature(
-        "51000001", timestamp, nonce, server, company, "3.20", key,
+        "51000001", timestamp, nonce, server, company, "3.20", terminal_id, key,
         compute_hmac_sha256(key, message),
     ) is True
 

@@ -1,9 +1,9 @@
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from dateutil.relativedelta import relativedelta
-from sqlalchemy import desc, select
+from sqlalchemy import case, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import utcnow
@@ -68,6 +68,88 @@ def check_status(license: License, now: datetime | None = None) -> tuple[str, st
     if license.expires_at < now:
         return LicenseStatus.EXPIRED, "Expired"
     return LicenseStatus.ACTIVE, None
+
+def effective_status(now: datetime | None = None):
+    """The SQL form of :func:`check_status`.
+
+    A license's real status is derived, not just read off the column: one that is
+    stored ``active`` but whose ``expires_at`` has passed is expired, and one
+    whose ``starts_at`` is in the future has not begun. Filtering or counting on
+    the raw column therefore disagrees with what the validator actually does --
+    which is how a tab badge and its row list drift apart.
+
+    Defined once and consumed by both the list filter and the counts so the two
+    cannot disagree. Keep this in step with ``check_status`` above.
+    """
+    now = now or utcnow()
+    return case(
+        (License.status == LicenseStatus.SUSPENDED, LicenseStatus.SUSPENDED),
+        (License.status == LicenseStatus.REVOKED, LicenseStatus.REVOKED),
+        (License.status != LicenseStatus.ACTIVE, License.status),
+        (License.starts_at > now, LicenseStatus.NOT_STARTED),
+        (License.expires_at < now, LicenseStatus.EXPIRED),
+        else_=LicenseStatus.ACTIVE,
+    )
+
+
+LICENSE_FILTERS = frozenset({"all", "active", "expired", "expiring", "suspended", "revoked"})
+
+# Kept in step with action_detector.EXPIRING_WINDOW_DAYS and the dashboard's
+# "Habis <= 7 Hari" card, so every view agrees on what "soon" means.
+EXPIRING_WINDOW_DAYS = 7
+
+
+def apply_status_filter(stmt, value: str, now: datetime | None = None):
+    """Narrow a ``License`` query to one of :data:`LICENSE_FILTERS`.
+
+    ``expiring`` is not a status but a subset of ``active`` -- the same
+    relationship the dashboard's separate expiring card has.
+    """
+    if value == "all":
+        return stmt
+    now = now or utcnow()
+    if value == "expiring":
+        until = now + timedelta(days=EXPIRING_WINDOW_DAYS)
+        return stmt.where(
+            effective_status(now) == LicenseStatus.ACTIVE,
+            License.expires_at > now,
+            License.expires_at <= until,
+        )
+    return stmt.where(effective_status(now) == value)
+
+
+async def counts_by_status(session: AsyncSession, now: datetime | None = None) -> dict[str, int]:
+    """How many licenses sit in each bucket, for the tabs.
+
+    Computed from the same :func:`effective_status` expression the list filter
+    uses. The admin UI used to derive these five numbers in the browser from
+    rules of its own, which is why the badges could not be trusted against the
+    rows underneath them.
+    """
+    now = now or utcnow()
+    until = now + timedelta(days=EXPIRING_WINDOW_DAYS)
+    status = effective_status(now)
+
+    rows = (
+        await session.execute(select(status.label("bucket"), func.count(License.id)).group_by(status))
+    ).all()
+    counts = {name: 0 for name in ("active", "expired", "suspended", "revoked")}
+    for bucket, total in rows:
+        if bucket in counts:
+            counts[bucket] = total
+
+    expiring = await session.scalar(
+        select(func.count(License.id)).where(
+            status == LicenseStatus.ACTIVE,
+            License.expires_at > now,
+            License.expires_at <= until,
+        )
+    )
+    # Counted on its own rather than as a sum of the buckets: a not_started
+    # license belongs to none of them, so summing would under-report "all".
+    total = await session.scalar(select(func.count(License.id)))
+    return {"all": total or 0, "expiring": expiring or 0, **counts}
+
 
 async def log_validation(session: AsyncSession, account_number: str, broker_server: str, client_ip: str, ea_version: str, result: str, reason: str | None = None):
     log = ValidationLog(

@@ -53,5 +53,8 @@ class AccountUpdate(BaseModel):
 class AccountResponse(AccountBase):
     model_config = ConfigDict(from_attributes=True)
 
+    # The admin table used to show the raw client_id here, which told the
+    # operator nothing they could act on.
+    client_name: str | None = None
     id: int
     created_at: datetime

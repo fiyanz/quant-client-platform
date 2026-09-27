@@ -61,7 +61,7 @@ def _load_vectors() -> list[dict]:
     if not VECTORS_PATH.is_file():
         pytest.fail(f"Protocol test vectors not found at {VECTORS_PATH}")
     document = json.loads(VECTORS_PATH.read_text(encoding="utf-8"))
-    assert document["protocol_version"] == "1", "unexpected protocol version in vectors file"
+    assert document["protocol_version"] == "2", "unexpected protocol version in vectors file"
     vectors = document["vectors"]
     ids = [v["id"] for v in vectors]
     assert len(ids) == len(set(ids)), f"duplicate vector ids: {ids}"
@@ -81,7 +81,8 @@ def _case(vector_id: str) -> dict:
 def _canonical_request_message(request: dict) -> str:
     return (
         f"{request['account']}|{request['timestamp']}|{request['nonce']}|"
-        f"{request['server']}|{request['company']}|{request['ea_version']}"
+        f"{request['server']}|{request['company']}|{request['ea_version']}|"
+        f"{request['terminal_id']}"
     )
 
 
@@ -145,6 +146,7 @@ def test_vector_request_signature_server(vector: dict):
         request["server"],
         request["company"],
         request["ea_version"],
+        request["terminal_id"],
         vector["license_key"],
         vector["expected_request_signature"],
     )
@@ -156,6 +158,34 @@ def test_vector_request_signature_mql4(vector: dict):
     assert (
         mql4_compute_hmac(vector["license_key"], vector["expected_request_message"])
         == vector["expected_request_signature"]
+    )
+
+
+def test_terminal_id_is_covered_by_the_signature():
+    """The whole point of v2: the terminal id cannot be swapped without the key.
+
+    If ``terminal_id`` were merely present in the body and not in the signed
+    message, anyone holding the license key could send a fresh one per request
+    and ``max_activations`` would be unenforced -- the field would be decoration,
+    like the old ``sha256_hash`` on releases.
+    """
+    vector = _case("vec-01")
+    request = dict(vector["request"])
+    request["terminal_id"] = "f" * len(request["terminal_id"])
+
+    assert (
+        verify_request_signature(
+            request["account"],
+            request["timestamp"],
+            request["nonce"],
+            request["server"],
+            request["company"],
+            request["ea_version"],
+            request["terminal_id"],
+            vector["license_key"],
+            vector["expected_request_signature"],
+        )
+        is False
     )
 
 
@@ -185,6 +215,7 @@ def test_vector_keys_are_account_bound():
             second["request"]["server"],
             second["request"]["company"],
             second["request"]["ea_version"],
+            second["request"]["terminal_id"],
             first["license_key"],
             second["expected_request_signature"],
         )
