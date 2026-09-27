@@ -1,4 +1,4 @@
-# License Validation Protocol v1
+# License Validation Protocol v2
 
 ## Overview
 
@@ -47,6 +47,7 @@ Komunikasi antara EA (MT4) dan License API menggunakan HTTPS POST dengan HMAC-SH
 | `server` | string | Ya | Nama server broker (`AccountInfoString(ACCOUNT_SERVER)`) |
 | `company` | string | Ya | Nama perusahaan broker (`AccountCompany()`) |
 | `ea_version` | string | Ya | Versi EA saat ini (e.g. "3.50") |
+| `terminal_id` | string | Ya | ID hex stabil untuk instalasi ini, diturunkan EA dari data folder + broker server. Wajib sejak v2 |
 | `build_id` | string | Tidak | ID build unik (opsional, untuk tracking kebocoran) |
 | `timestamp` | integer | Ya | Unix timestamp saat request dibuat (`TimeCurrent()`) |
 | `nonce` | string | Ya | Random hex string, minimal 12 karakter |
@@ -54,15 +55,32 @@ Komunikasi antara EA (MT4) dan License API menggunakan HTTPS POST dengan HMAC-SH
 ### Request Signature Computation
 
 ```
-message = "{account}|{timestamp}|{nonce}|{server}|{company}|{ea_version}"
+message = "{account}|{timestamp}|{nonce}|{server}|{company}|{ea_version}|{terminal_id}"
 signature = HMAC-SHA256(license_key, message)
 ```
 
 **Contoh:**
 ```
-message = "12345678|1695000000|a1b2c3d4e5f6|ValburyAsia-Live|Valbury Asia Futures|3.50"
+message = "12345678|1695000000|a1b2c3d4e5f6|ValburyAsia-Live|Valbury Asia Futures|3.50|9f2b1c8a7d6e5f4a3b2c1d0e9f8a7b6c"
 signature = HMAC-SHA256("sk_test_abc123...", message)
 ```
+
+> **Kenapa `terminal_id` wajib dan harus masuk signature.** Kolom
+> `licenses.max_activations` sudah ada sejak lama dan ditampilkan di admin UI
+> sebagai "Max Terminals: 1", tapi tidak ada kode yang pernah membacanya — satu
+> lisensi bisa dipakai dari terminal tanpa batas. Tanpa `terminal_id` tidak ada
+> yang bisa dihitung; kalau field itu **tidak** ditandatangani, siapa pun yang
+> memegang license key bisa mengarang nilai baru setiap permintaan dan batasnya
+> jadi tidak berdaya. Karena itu EA harus menghash
+> `TERMINAL_DATA_PATH + "|" + ACCOUNT_SERVER` dan mengambil 32 karakter hex
+> pertama. Nilainya harus **stabil lintas restart**: id yang diacak tiap start
+> akan memakai satu slot baru setiap reboot VPS dan mengunci klien dari EA-nya
+> sendiri.
+
+> **Catatan migrasi dari v1.** v1 tidak membawa identitas terminal dan tidak
+> didukung lagi. Tidak ada EA yang pernah berhasil validasi pada v1, jadi tidak
+> ada build yang perlu tetap jalan: request tanpa `terminal_id` dijawab `422`,
+> dan signature 6-field dijawab `401 Invalid signature`.
 
 ### Validation Rules (Server-Side)
 
@@ -111,6 +129,8 @@ signature = HMAC-SHA256("sk_test_abc123...", message)
 | `suspended` | Lisensi di-suspend admin | Stop new trades |
 | `revoked` | Lisensi dicabut permanen | Stop new trades |
 | `version_too_old` | EA harus update | Stop new trades, tampilkan pesan update |
+| `not_started` | Lisensi belum mulai berlaku | Stop new trades |
+| `activation_limit_reached` | Batas terminal tercapai | Stop new trades, minta operator lepas slot / naikkan batas |
 
 ### Response Signature Computation
 

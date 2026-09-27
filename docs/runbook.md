@@ -6,39 +6,67 @@
 3. [Rotate License Key](#3-rotate-license-key)
 4. [Suspend / Revoke Lisensi](#4-suspend--revoke-lisensi)
 5. [Perpanjang Lisensi](#5-perpanjang-lisensi)
-6. [Backup Database](#6-backup-database)
-7. [Restore Database](#7-restore-database)
-8. [Monitoring & Alerting](#8-monitoring--alerting)
-9. [Incident Response](#9-incident-response)
-10. [Rotate Admin Credentials](#10-rotate-admin-credentials)
-11. [Migrasi Database (Alembic)](#11-migrasi-database-alembic)
-12. [Menerbitkan Release per Platform](#12-menerbitkan-release-per-platform)
-13. [Mengaktifkan TLS / HTTPS](#13-mengaktifkan-tls--https)
-14. [Action Items ("Perlu Tindakan")](#14-action-items-perlu-tindakan)
+6. [Batas Terminal per Lisensi](#6-batas-terminal-per-lisensi)
+7. [Backup Database](#7-backup-database)
+8. [Restore Database](#8-restore-database)
+9. [Monitoring & Alerting](#9-monitoring--alerting)
+10. [Incident Response](#10-incident-response)
+11. [Rotate Admin Credentials](#11-rotate-admin-credentials)
+12. [Migrasi Database (Alembic)](#12-migrasi-database-alembic)
+13. [Menerbitkan Release per Platform](#13-menerbitkan-release-per-platform)
+14. [Mengaktifkan TLS / HTTPS](#14-mengaktifkan-tls--https)
+15. [Action Items ("Perlu Tindakan")](#15-action-items-perlu-tindakan)
 
 ---
 
 ## 1. Deploy & Start Services
 
+Compose file ada di **root repo** (bukan lagi di `apps/license-api/docker`, yang
+sudah dihapus).
+
 ```bash
-cd apps/license-api/docker
+cd /path/ke/ea-platform
 
-# Pertama kali: copy dan edit environment
-cp ../.env.example ../.env
-# Edit ../.env dengan nilai produksi
+# Pertama kali: siapkan environment
+cp .env.example .env
+# Edit .env dengan nilai produksi.
+# ADMIN_SECRET_KEY wajib acak dan minimal 32 byte:
+#   openssl rand -hex 32        -> menghasilkan 64 karakter
 
-# Start semua services
+# Build dulu supaya error build ketahuan sebelum stack yang berjalan disentuh
+docker compose build
 docker compose up -d
 
-# Verifikasi
-curl -k https://license.yourdomain.com/health
-# Harus return: {"status": "ok", "version": "0.1.0"}
-
-# Buat admin user pertama
-curl -X POST https://license.yourdomain.com/admin/auth/register \
-  -H "Content-Type: application/json" \
-  -d '{"username": "admin", "password": "your-strong-password"}'
+# Verifikasi lewat gateway (default HTTP polos di ${HTTP_PORT:-80})
+curl -s http://localhost/health
+# Harus return: {"status":"ok","version":"0.1.0"}
 ```
+
+Untuk deployment TLS, aktifkan port `443` di `docker-compose.yml`, ganti mount
+`nginx.conf` menjadi `nginx.https.conf`, dan sediakan sertifikat di
+`docker/nginx/certs/` (lihat komentar di dalam kedua berkas itu).
+
+> **Jebakan yang mudah terlewat:** Docker Compose memberi prioritas pada
+> **environment shell di atas `.env`**. Kalau `ADMIN_SECRET_KEY` (atau variabel
+> lain) sudah ter-export di shell Anda — misalnya karena pernah menjalankan
+> `set -a && . ./.env` — maka mengedit `.env` **tidak berpengaruh**, dan container
+> akan tetap memakai nilai lama tanpa peringatan. Periksa dengan
+> `printenv ADMIN_SECRET_KEY`, lalu `unset` sebelum `docker compose up -d`.
+
+### Membuat admin pertama
+
+`ALLOW_ADMIN_REGISTER` di-hardcode `"false"` di `docker-compose.yml`, sehingga
+`POST /admin/auth/register` **mengembalikan 404** — sengaja, supaya rute
+registrasi tidak pernah terbuka di produksi. Bootstrap dilakukan lewat skrip CLI
+(lihat §10):
+
+```bash
+docker compose exec api python scripts/seed_admin.py --username admin
+```
+
+Perintah itu menanyakan password tanpa menampilkannya di layar, dan juga bisa
+dipakai untuk mereset password admin yang sudah ada.
+
 
 ## 2. Onboarding Klien Baru
 
@@ -82,7 +110,46 @@ Via dashboard: Licenses → Actions → Renew → pilih durasi baru.
 
 Tanggal expired dihitung dari tanggal expired saat ini (bukan dari hari ini), jadi klien tidak kehilangan sisa waktu.
 
-## 6. Backup Database
+## 6. Batas Terminal per Lisensi
+
+Setiap lisensi punya batas terminal (`max_activations`, default 1). EA mengirim
+`terminal_id` yang stabil lintas restart, dan server menghitung terminal yang
+terpakai per lisensi. Kalau terminal kedua datang sementara batasnya 1, EA
+menolak dengan `activation_limit_reached`.
+
+### Melihat terminal yang terpakai
+
+Dashboard → Licenses → buka lisensi → bagian **Terminal**. Kolomnya menampilkan
+`terpakai / batas`, jadi angka "Max Terminals" yang dulu hanya teks statis kini
+benar-benar terukur.
+
+### Klien ganti mesin
+
+`terminal_id` diturunkan dari `TERMINAL_DATA_PATH` + `ACCOUNT_SERVER`, jadi ia
+berubah kalau klien reinstall Windows, mengganti username Windows, atau pindah
+VPS. Itu bukan bug, tapi berarti terminal lama harus dilepas lebih dulu:
+
+Dashboard → Licenses → baris terminal yang lama → **Lepas**
+
+Batas juga bisa dinaikkan di tempat yang sama bila klien memang membeli hak untuk
+lebih dari satu terminal. Menurunkan batas **tidak** mencabut terminal yang sudah
+terdaftar — hanya menolak terminal baru berikutnya.
+
+### Kalau semua terminal harus dibersihkan
+
+Misalnya lisensi berpindah pemilik: **Lepas semua** di bagian Terminal.
+
+### Batasan yang perlu diketahui
+
+`terminal_id` hanya sekuat signature di atasnya. Klien yang memegang license key
+tetap bisa menghitung nilai lain dengan sengaja, jadi ini pengaman lisensi, bukan
+kunci kriptografi. Yang dicegah adalah pemakaian tidak sengaja (EA dicopy ke
+beberapa mesin), dan penyebarannya tetap terlihat di dashboard.
+
+EA harus protocol v2. Build lama tidak mengirim `terminal_id` dan akan mendapat
+`401 Invalid signature`.
+
+## 7. Backup Database
 
 ```bash
 # Manual backup
@@ -92,7 +159,7 @@ docker compose exec db pg_dump -U license_user license_db | gzip > backup_$(date
 0 3 * * * cd /path/to/ea-platform/apps/license-api/docker && docker compose exec -T db pg_dump -U license_user license_db | gzip > /path/to/backups/license_db_$(date +\%Y\%m\%d).sql.gz
 ```
 
-## 7. Restore Database
+## 8. Restore Database
 
 ```bash
 # Stop API dulu
@@ -105,7 +172,7 @@ gunzip < backup_20260921.sql.gz | docker compose exec -T db psql -U license_user
 docker compose start api
 ```
 
-## 8. Monitoring & Alerting
+## 9. Monitoring & Alerting
 
 ### Health Check
 ```bash
@@ -128,7 +195,7 @@ docker compose logs api | grep -i "rejected\|failed\|error"
 - Disk usage database
 - Sertifikat SSL expiry
 
-## 9. Incident Response
+## 10. Incident Response
 
 ### API Down
 1. Cek `docker compose ps` — semua service harus "Up"
@@ -148,7 +215,7 @@ docker compose logs api | grep -i "rejected\|failed\|error"
 3. Revoke semua license key yang terdampak, issue yang baru
 4. Rewrite git history jika perlu: `git filter-branch` atau BFG
 
-## 10. Rotate Admin Credentials
+## 11. Rotate Admin Credentials
 
 `POST /admin/auth/register` hanya untuk bootstrap admin pertama, sudah nonaktif
 secara default, dan hanya menerima satu akun. Untuk rotasi kredensial, pakai
@@ -168,7 +235,7 @@ token (`app/core/token_revocation.py`) hanya berisi token yang di-*logout* lewat
 sudah terbit. Selama masa berlaku token (`ADMIN_TOKEN_EXPIRE_MINUTES`, default 60
 menit) token lama tetap sah.
 
-## 11. Migrasi Database (Alembic)
+## 12. Migrasi Database (Alembic)
 
 Container yang berjalan menjalankan migrasi otomatis setiap start
 (`scripts/migrate.py`). Skrip ini idempoten, jadi restart berulang aman.
@@ -242,7 +309,7 @@ TEST_DATABASE_URL='postgresql+asyncpg://user:pass@127.0.0.1:5432/db_test' \
 Jangan pernah mengubah file migration yang sudah pernah di-*apply* di produksi —
 tambahkan revisi baru.
 
-## 12. Menerbitkan Release per Platform
+## 13. Menerbitkan Release per Platform
 
 Setiap **versi EA per platform** butuh satu baris di tab **Releases** pada dashboard:
 
@@ -285,7 +352,7 @@ mengembalikannya (bukan 500) supaya masalahnya bisa ditemukan:
 grep "unparseable Release.min_supported" <log api>
 ```
 
-## 13. Mengaktifkan TLS / HTTPS
+## 14. Mengaktifkan TLS / HTTPS
 
 Stack bawaan berjalan HTTP di port 80 — cukup untuk lokal, **tidak boleh dipakai
 di produksi** karena kredensial admin akan lewat tanpa terenkripsi.
@@ -326,7 +393,7 @@ menjalankan `preload`, karena preload sulit dibatalkan.
 
 ---
 
-## 14. Action Items ("Perlu Tindakan")
+## 15. Action Items ("Perlu Tindakan")
 
 Panel di Dashboard menampilkan masalah yang **perlu ditangani operator**: lisensi
 habis masa, kedaluwarsa, EA versi usang, akun tak terdaftar, dan multi-IP.
