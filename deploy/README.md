@@ -44,12 +44,62 @@ flowchart LR
 ## Preflight di VPS (sekali saja)
 
 ```bash
-# Network bersama untuk Cloudflare Tunnel. Wajib, kalau belum ada.
-docker network create cloudflare_net
+# Network bersama untuk Cloudflare Tunnel. Kalau stack lain di VPS ini sudah
+# memakainya, SKIP langkah ini — hanya perlu sekali untuk seluruh host:
+#   docker network create cloudflare_net
+docker network inspect cloudflare_net >/dev/null && echo "sudah ada, ok"
 
 # Login Docker Hub bila image-nya private.
 docker login -u <DOCKERHUB_USERNAME> -p
 ```
+
+## Menghubungkan Cloudflare Tunnel
+
+`cloudflare_tunnel` adalah milik Gateway Pusat, bukan stack ini, jadi **tidak
+perlu token di `.env.production`**. Yang perlu dilakukan hanya memastikan
+`cloudflared` bisa menjangkau nginx kita lewat `cloudflare_net`.
+
+```bash
+# 1. Cek cloudflared ada di network itu. Output harus memuat cloudflare_net.
+docker inspect cloudflare_tunnel \
+  --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'
+
+# 2. Pastikan gateway kita terdaftar di network yang sama
+docker network inspect cloudflare_net \
+  --format '{{range .Containers}}{{.Name}} {{end}}'
+```
+
+Hostname yang ditunjuk di dashboard Cloudflare (Zero Trust → Networks →
+Tunnels → tunnel Anda → Public Hostname):
+
+| Field | Isi |
+|---|---|
+| Subdomain / Domain | domain lisensi Anda, mis. `license.domain-kamu.com` |
+| Type | `HTTP` |
+| URL | `ea-license-gateway:80` |
+
+`ea-license-gateway` adalah `container_name`, dan `cloudflared` me-*resolve*
+hostname lewat DNS internal Docker, bukan lewat `/etc/hosts`. Karena itu nama
+container harus persis — bukan `gateway` saja, dan bukan `localhost`.
+
+Kalau tunnel dijalankan dengan `--network host`, `ea-license-gateway:80` tidak
+akan resolve. Dalam kasus itu pakai `http://127.0.0.1:<port>` dan publish
+`gateway` ke `127.0.0.1` saja:
+
+```yaml
+    ports:
+      - "127.0.0.1:8081:80"
+```
+
+Verifikasi dari dalam VPS sebelum menyentuh dashboard:
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.production \
+  exec gateway wget -qO- http://127.0.0.1/health
+```
+
+Kalau itu menjawab `{"status":"ok"}`, nginx sudah melayani dan yang tersisa
+hanya registrasi hostname di Cloudflare.
 
 ## Deploy pertama
 
