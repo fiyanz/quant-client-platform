@@ -53,8 +53,13 @@ docker login -u <DOCKERHUB_USERNAME> -p
 
 ## Deploy pertama
 
+Image ditarik dari Docker Hub, bukan dibangun di server. Yang disalin ke VPS
+hanya file konfigurasi yang tidak pernah masuk image: compose, template env, dan
+nginx. Kalau Anda membuat repository `deploy/` di GitHub, `git clone` jauh lebih
+ringkas daripada menyalin file per file.
+
 ```bash
-# 1. Ambil isi folder deploy/ ke VPS
+# 1. Ambil konfigurasi deploy ke VPS (bukan image-nya)
 scp -r deploy/ user@vps:~/ea-platform/
 
 # 2. Siapkan env produksi di VPS
@@ -73,15 +78,39 @@ docker compose -f docker-compose.prod.yml exec api python scripts/seed_admin.py
 Migrasi database berjalan otomatis dari `docker/entrypoint.sh`; tidak ada
 langkah manual.
 
+## Image
+
+Dua image ditarik dari Docker Hub, keduanya dibangun CI dari branch `main`:
+
+| Image | Isi |
+|---|---|
+| `fiyanz/ea-license-api` | FastAPI + migrasi Alembic + `scripts/seed_admin.py` |
+| `fiyanz/ea-admin-ui` | React dashboard, sudah di-build jadi aset statis |
+
+Namespace diambil dari `DOCKERHUB_USERNAME` di CI, jadi tidak perlu ditulis mati
+di workflow. Di `docker-compose.prod.yml` penamaannya hardcoded — kalau Anda
+pindah akun Docker Hub, dua tempat itu harus diubah bersamaan.
+
+Tag tersedia bisa dilihat di
+[fiyanz/ea-license-api](https://hub.docker.com/r/fiyanz/ea-license-api/tags) dan
+[fiyanz/ea-admin-ui](https://hub.docker.com/r/fiyanz/ea-admin-ui/tags).
+
 ## Update untuk release berikutnya
 
-CI mem-push tag baru setiap kali ada commit ke `main`. Di VPS:
+CI mem-push image baru setiap kali ada commit ke `main`. Tidak ada build di
+server, jadi yang berubah di VPS hanya tag-nya. Lihat tag yang tersedia di
+[fiyanz/ea-license-api](https://hub.docker.com/r/fiyanz/ea-license-api/tags),
+lalu di VPS:
 
 ```bash
 cd ~/ea-platform/deploy
 docker compose -f docker-compose.prod.yml --env-file .env.production pull
 docker compose -f docker-compose.prod.yml --env-file .env.production up -d
 ```
+
+`pull` sebelum `up` itu wajib. Compose hanya menarik ulang bila tag yang
+dirujuk berubah, jadi-tag `latest` yang sudah ada di cache tidak akan diganti
+tanpa `pull`.
 
 ## Rollback
 
