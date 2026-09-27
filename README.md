@@ -11,7 +11,7 @@ Platform monorepo institusional untuk perdagangan otomatis berbasis algoritma ku
 - **Autentikasi Lisensi Kriptografis (HMAC-SHA256)**: Komunikasi terproteksi antara MT4 dan server backend tanpa dependensi berkas DLL eksternal.
 - **Mekanisme Anti-Replay & Clock Skew Tolerance**: Dilengkapi nonce acak satu kali pakai dan toleransi waktu hingga ±300 detik.
 - **Toleransi Jaringan (Grace Period 24 Jam)**: Jika koneksi API terputus sementara, EA tetap mengelola posisi terbuka dengan proteksi ketat (*fail-closed* untuk entri baru).
-- **Admin Web Dashboard (Sharp Corners, Dark Mode)**: Antarmuka React 19 + Tailwind CSS v4 dengan desain fintech modern tanpa sudut membulat (*0px border-radius*).
+- **Admin Web Dashboard**: Antarmuka React 19 + Tailwind CSS v4 bergaya *fintech* — panel putih, tipografi monospace untuk angka, dan palet netral. (Catatan: README versi sebelumnya mengklaim "Dark Mode" dan "0px border-radius"; keduanya tidak ada di implementasi saat ini —_utilitas rounded-lg/2xl dipakai_, dan belum ada mode gelap.)
 - **Manajemen Durasi Lisensi Fleksibel**: Mendukung penerbitan lisensi berbasis Harian (*Daily*), Bulanan (*Monthly*), maupun Tahunan (*Yearly*), lengkap dengan fitur perpanjangan (*renewal*).
 - **Deployment Terpadu via Docker Compose**: Seluruh infrastruktur (PostgreSQL 17, FastAPI backend, React frontend, Nginx reverse proxy dengan rate limiting) dapat dijalankan dalam 1 perintah.
 
@@ -23,8 +23,8 @@ Platform monorepo institusional untuk perdagangan otomatis berbasis algoritma ku
 Klien MT4 (Windows/VPS)             Cloud VPS / Docker Host                 Server Broker
 ┌────────────────────────┐  HTTPS   ┌───────────────────────────────┐       ┌─────────────────┐
 │ Expert Advisor (.ex4)  │─────────►│ Nginx Reverse Proxy (Gateway) │       │ Terminal MT4    │
-│ - Liquidity Tracker    │◄─────────│   (Rate limit 30r/m, SSL)     │       │ + Portal Mitra  │
-│ - Risk Manager         │ Signed   ├───────────────────────────────┤       │   IB Broker     │
+│ - Liquidity Tracker    │◄─────────│   (Rate limit 30r/m, + TLS)    │       │ Broker klien │
+│ - Risk Manager         │ Signed   ├───────────────────────────────┤       │  (pilihan)   │
 │ - Native HMAC Client   │ Request/ │ FastAPI License API Service   │       └────────┬────────┘
 └───────────┬────────────┘ Response ├───────────────────────────────┤                │
             │                       │ PostgreSQL 17 Relational DB   │                │
@@ -33,6 +33,10 @@ Klien MT4 (Windows/VPS)             Cloud VPS / Docker Host                 Serv
             └───────────────────────┼───────────────────────────────┼────────────────┘
                                     └───────────────────────────────┘
 ```
+
+> **TLS:** stack bawaan berjalan HTTP di port 80 (untuk development lokal).
+> Untuk produksi, pasang sertifikat dan aktifkan `docker/nginx/nginx.https.conf`
+> (redirect 80→443 + HSTS). Detail langkahnya ada di `docs/runbook.md`.
 
 ---
 
@@ -45,6 +49,10 @@ ea-platform/
 │   │   └── src/
 │   │       ├── Experts/        # 5 varian file EA siap compile (.mq4)
 │   │       └── Include/        # Modul OOP: Crypto, License, Net, Risk, Strategy, Util
+│   ├── ea-mt5/                 # MetaTrader 5: EA produksi LT v3.2 H1 + modul lisensi
+│   │   └── src/
+│   │       ├── Experts/        # LT_v3_2_H1.mq5
+│   │       └── Include/        # Modul OOP: Crypto, License, Net, Util
 │   ├── license-api/            # Layanan backend FastAPI berbasis Python & uv
 │   │   ├── app/                # Layered architecture: API routers, core, models, schemas, services
 │   │   ├── alembic/            # Database migrations
@@ -73,19 +81,26 @@ ea-platform/
 Hanya butuh 3 langkah untuk menjalankan seluruh platform secara lokal:
 
 ```bash
-# 1. Salin konfigurasi environment
+# 1. Salin konfigurasi environment, lalu WAJIB isi minimal dua nilai ini:
+#      DB_PASSWORD=...        (openssl rand -base64 24)
+#      ADMIN_SECRET_KEY=...   (openssl rand -hex 32, minimal 32 byte)
+#    docker compose memakai sintaks `:?` untuk keduanya, jadi `up` akan
+#    berhenti dengan pesan jelas jika salah satu masih kosong.
 cp .env.example .env
+$EDITOR .env
 
 # 2. Bangun dan jalankan seluruh container
 docker compose up -d --build
 
-# 3. Buat akun admin pertama
-docker compose exec api python scripts/seed_admin.py --username admin --password admin123456
+# 3. Buat akun admin pertama (akan meminta password tanpa echo)
+docker compose exec api python scripts/seed_admin.py --username admin
 ```
 
 Akses layanan melalui browser Anda:
 - **Admin Web Dashboard**: [`http://localhost/`](http://localhost/)
 - **Dokumentasi Interaktif API (Swagger UI)**: [`http://localhost/docs`](http://localhost/docs)
+  — hanya aktif bila `ENABLE_API_DOCS=true` di `.env`. Standarnya `false` karena
+  halaman ini membocorkan seluruh endpoint admin. Akses lewat SSH jika diperlukan.
 - **Status Kesehatan Sistem**: [`http://localhost/health`](http://localhost/health)
 
 ---
@@ -100,6 +115,20 @@ Akses layanan melalui browser Anda:
 | **LT v3 Valbury H1** | [`LT_v3_Valbury_H1.mq4`](apps/ea-mt4/src/Experts/LT_v3_Valbury_H1.mq4) | SL 20 poin : TP 50 poin, Stepped trailing (+30→+10, +40→+20) | Broker Valbury Asia Futures |
 | **LT v3 Valbury DynamicTP** | [`LT_v3_Valbury_DynamicTP.mq4`](apps/ea-mt4/src/Experts/LT_v3_Valbury_DynamicTP.mq4) | Mengincar opposing liquidity pools (PDH/PDL, Swings), min RR 1.5x | Target SMC Likuiditas Nyata |
 
+### MetaTrader 5 (XAUUSD H1)
+
+| Varian EA | File Sumber | Versi API | Karakteristik Utama |
+|---|---|---|---|
+| **LT v3.2 H1 (MT5)** | [`LT_v3_2_H1.mq5`](apps/ea-mt5/src/Experts/LT_v3_2_H1.mq5) | `3.20-mt5` | Port MQL5 dari build MT4 produksi: logika identik, position-based order via `CTrade`, lisensi web dashboard |
+
+Varian MT4 lain di tabel di atas berstatus **eksperimen**. Build MT5 yang ada di
+project `expert-advisor-trade` sudah usang (tanpa proteksi lisensi) dan ditandai
+deprecated di sana; sumber kanoniknya sekarang di `apps/ea-mt5/`.
+
+Satu license key berlaku untuk MT4 maupun MT5 karena yang divalidasi adalah
+nomor akun + server broker. Suffix `-mt5` hanya memisahkan catatan pemakaian di
+dashboard.
+
 ---
 
 ## 📖 Indeks Dokumentasi Lengkap
@@ -107,7 +136,7 @@ Akses layanan melalui browser Anda:
 1. **[Dokumentasi Diagram Arsitektur (`docs/architecture.md`)](docs/architecture.md)**
    - Diagram topologi sistem & jaringan end-to-end.
    - Entity-Relationship Diagram (ERD 7 tabel relasional).
-   - Sequence Diagram siklus hidup runtime EA & onboarding kemitraan IB.
+   - Sequence Diagram siklus hidup runtime EA & onboarding klien (broker bebas).
    - Matriks perlindungan keamanan & kriptografi.
 2. **[Dokumentasi Lengkap API (`docs/api.md`)](docs/api.md)**
    - Spesifikasi seluruh endpoint Public (`/v1/license/validate`, `/health`).

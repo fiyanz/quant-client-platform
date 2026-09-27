@@ -1,0 +1,40 @@
+name: Admin UI CI
+on:
+  push:
+    paths: ['apps/admin-ui/**']
+    branches: [main]
+  pull_request:
+    paths: ['apps/admin-ui/**']
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/admin-ui/package-lock.json
+
+      - name: Install dependencies
+        working-directory: apps/admin-ui
+        # `npm ci` (not `npm install`) so CI uses exactly the committed lockfile
+        # and fails on a mismatch instead of silently resolving something else.
+        run: npm ci
+
+      # `tsc --noEmit` is the type check; tsconfig has strict, noUnusedLocals
+      # and noUnusedParameters on, so this catches a lot on its own.
+      - name: Type check
+        working-directory: apps/admin-ui
+        run: npx tsc --noEmit
+
+      - name: Build
+        working-directory: apps/admin-ui
+        run: npm run build
+
+      - name: Audit dependencies
+        working-directory: apps/admin-ui
+        run: npm audit --audit-level=high
+        continue-on-error: true

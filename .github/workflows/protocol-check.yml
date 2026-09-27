@@ -1,10 +1,22 @@
 name: Protocol Check
 on:
   push:
-    paths: ['docs/protocol/**']
+    paths:
+      - 'docs/protocol/**'
+      - 'apps/license-api/app/core/**'
+      - 'apps/license-api/app/api/**'
+      - 'apps/license-api/tests/test_protocol_vectors.py'
+      - 'apps/ea-mt4/src/Include/Crypto/**'
+      - 'apps/ea-mt4/src/Include/License/**'
     branches: [main]
   pull_request:
-    paths: ['docs/protocol/**']
+    paths:
+      - 'docs/protocol/**'
+      - 'apps/license-api/app/core/**'
+      - 'apps/license-api/app/api/**'
+      - 'apps/license-api/tests/test_protocol_vectors.py'
+      - 'apps/ea-mt4/src/Include/Crypto/**'
+      - 'apps/ea-mt4/src/Include/License/**'
 
 jobs:
   verify-vectors:
@@ -15,12 +27,18 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v5
 
+      # NOTE: dev dependencies live in [dependency-groups], not
+      # [project.optional-dependencies]. `uv sync --extra dev` fails with
+      # "Extra `dev` is not defined" -- the correct flag is `--group dev`.
       - name: Install dependencies
         working-directory: apps/license-api
-        run: uv sync --extra dev
+        run: uv sync --frozen --group dev
 
+      # Verifies the vectors in docs/protocol/test-vectors.json against both the
+      # server implementation and a Python port of Hmac.mqh.
       - name: Verify protocol test vectors
         working-directory: apps/license-api
         env:
           ADMIN_SECRET_KEY: test-key
-        run: uv run pytest tests/test_security.py -v -k "test_vector"
+        run: uv run --no-sync pytest tests/test_protocol_vectors.py -v -k test_vector
+

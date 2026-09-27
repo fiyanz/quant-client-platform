@@ -59,7 +59,7 @@ docker compose exec api python scripts/seed_admin.py --username admin --password
 ### Langkah 5: Akses Antarmuka Web & API
 Buka peramban (browser) Anda:
 - **Admin Web Dashboard**: [`http://localhost/`](http://localhost/)
-  - Login menggunakan kredensial: `admin` / `admin123456`.
+  - Login memakai kredensial admin yang Anda buat sendiri pada langkah seeding (lihat Langkah 2 di bawah). Tidak ada lagi password default.
 - **Dokumentasi Interaktif API (Swagger UI)**: [`http://localhost/docs`](http://localhost/docs)
 - **Status Kesehatan Sistem (Healthcheck)**: [`http://localhost/health`](http://localhost/health)
 
@@ -83,7 +83,7 @@ Gunakan file `docker-compose.dev.yml` agar tidak perlu menginstal PostgreSQL di 
 ```bash
 docker compose -f docker-compose.dev.yml up -d
 ```
-Database akan aktif di `localhost:5432`.
+Database akan aktif di `localhost:5433` (nilai `DB_PORT` pada `.env` di root). Port ini hanya dipakai pada mode dev; `docker-compose.yml` tidak lagi mempublikasikan port database ke host.
 
 ### Langkah 2: Jalankan License API Backend (FastAPI + uv)
 Buka terminal pertama:
@@ -91,10 +91,11 @@ Buka terminal pertama:
 cd apps/license-api
 
 # Install dependency ke virtualenv menggunakan uv
-uv sync --extra dev
+# (dev dependencies ada di [dependency-groups], jadi flag-nya --group, bukan --extra)
+uv sync --group dev
 
-# Buat akun admin di database lokal
-uv run python scripts/seed_admin.py --username admin --password admin123456
+# Buat akun admin di database lokal (akan meminta password tanpa echo)
+uv run python scripts/seed_admin.py --username admin
 
 # Jalankan server uvicorn dengan hot-reload
 uv run uvicorn app.main:app --reload --port 8000
@@ -230,7 +231,7 @@ Untuk memastikan alur kerja sistem berfungsi secara utuh:
 1. **Jalankan Docker**: `docker compose up -d --build`.
 2. **Buka Dashboard**: Akses `http://localhost/` dan login sebagai admin.
 3. **Daftarkan Klien**: Buka menu **Clients** → Klik **Add Client** → Masukkan nama & kontak.
-4. **Daftarkan Akun MT4**: Buka menu **Accounts** → Klik **Add Account** → Masukkan nomor akun MT4 Anda, nama server broker, centang **IB Verified**.
+4. **Daftarkan Akun**: Buka menu **Accounts** → Klik **Add Account** → Masukkan nomor akun dan nama server broker. Broker bebas dipakai; tidak ada lagi kolom IB Verified.
 5. **Terbitkan Lisensi**: Buka menu **Licenses** → Klik **Issue License** → Pilih akun yang baru dibuat, pilih tipe durasi (misal: Monthly 1 bulan). Salin `License Key` yang muncul.
 6. **Pasang EA**: Tempelkan license key ke dalam parameter EA di MT4.
 7. **Periksa Validation Logs**: Buka menu **Validation Logs** di admin dashboard; Anda akan melihat catatan validasi sukses lengkap dengan alamat IP dan versi EA klien.

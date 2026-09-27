@@ -1,10 +1,10 @@
 name: License API CI
 on:
   push:
-    paths: ['apps/license-api/**']
+    paths: ['apps/license-api/**', 'docs/protocol/**']
     branches: [main]
   pull_request:
-    paths: ['apps/license-api/**']
+    paths: ['apps/license-api/**', 'docs/protocol/**']
 
 jobs:
   test:
@@ -29,20 +29,25 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v5
 
+      # NOTE: dev dependencies live in [dependency-groups], not
+      # [project.optional-dependencies]. `uv sync --extra dev` fails with
+      # "Extra `dev` is not defined" -- the correct flag is `--group dev`.
       - name: Install dependencies
         working-directory: apps/license-api
-        run: uv sync --extra dev
+        run: uv sync --frozen --group dev
 
       - name: Lint
         working-directory: apps/license-api
-        run: uv run ruff check app/ tests/
+        run: uv run --no-sync ruff check app/ tests/ scripts/ alembic/
 
-      - name: Test
+      # The suite refuses to run on SQLite: it hid a real Alembic bug, and
+      # portable DDL is not the same as portable behaviour.
+      - name: Test (PostgreSQL)
         working-directory: apps/license-api
         env:
-          DATABASE_URL: postgresql+asyncpg://test_user:test_pass@localhost:5432/test_db
+          TEST_DATABASE_URL: postgresql+asyncpg://test_user:test_pass@localhost:5432/test_db
           ADMIN_SECRET_KEY: test-secret-key-for-ci
-        run: uv run pytest tests/ -v --tb=short
+        run: uv run --no-sync pytest tests/ -v --tb=short
 
   build-docker:
     runs-on: ubuntu-latest

@@ -11,6 +11,10 @@
 8. [Monitoring & Alerting](#8-monitoring--alerting)
 9. [Incident Response](#9-incident-response)
 10. [Rotate Admin Credentials](#10-rotate-admin-credentials)
+11. [Migrasi Database (Alembic)](#11-migrasi-database-alembic)
+12. [Menerbitkan Release per Platform](#12-menerbitkan-release-per-platform)
+13. [Mengaktifkan TLS / HTTPS](#13-mengaktifkan-tls--https)
+14. [Action Items ("Perlu Tindakan")](#14-action-items-perlu-tindakan)
 
 ---
 
@@ -38,11 +42,19 @@ curl -X POST https://license.yourdomain.com/admin/auth/register \
 
 ## 2. Onboarding Klien Baru
 
-1. **Verifikasi akun IB**: Cek di portal broker bahwa akun klien muncul di bawah kode IB
+Klien boleh memakai **broker apa pun** — tidak ada kewajiban link IB.
+
+1. **Konfirmasi data akun**: Minta nomor akun + nama server broker **persis** seperti
+   tampil di terminal klien (tab Navigator → kolom *Login* dan *Server*).
+   Ini satu-satunya hal yang divalidasi; broker tidak perlu Anda afiliasi.
 2. **Buat client** via admin dashboard: Clients → Add Client
-3. **Daftarkan akun**: Accounts → Add Account → isi nomor akun, server broker, set IB Verified
+3. **Daftarkan akun**: Accounts → Add Account → isi nomor akun, server broker, tipe (real/demo)
 4. **Terbitkan lisensi**: Licenses → Issue License → pilih akun, durasi
-5. **Kirim ke klien**: License key + file .ex4 + panduan instalasi
+   (atau sekali jalan lewat Dashboard → Onboard Client, yang membuat ketiganya sekaligus)
+5. **Kirim ke klien**: License key + file .ex4/.ex5 + panduan instalasi
+
+> Bila klien pindah broker, nomor akun MT4/MT5-nya ikut berubah dan lisensi lama
+> **tidak lagi berlaku** — terbitkan yang baru.
 
 ## 3. Rotate License Key
 
@@ -138,13 +150,281 @@ docker compose logs api | grep -i "rejected\|failed\|error"
 
 ## 10. Rotate Admin Credentials
 
-```bash
-# Login dengan kredensial lama
-# Buat admin user baru via API
-curl -X POST https://license.yourdomain.com/admin/auth/register \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"username": "admin_new", "password": "new-strong-password"}'
+`POST /admin/auth/register` hanya untuk bootstrap admin pertama, sudah nonaktif
+secara default, dan hanya menerima satu akun. Untuk rotasi kredensial, pakai
+skrip CLI yang bisa membuat maupun mengganti password:
 
-# Hapus admin lama (jika ada endpoint) atau langsung di database
+```bash
+# Buat admin baru
+docker compose exec api python scripts/seed_admin.py --username admin_new
+
+# atau reset password admin yang sudah ada (prompt tanpa echo)
+docker compose exec api python scripts/seed_admin.py --username admin
 ```
+
+Setelah mengganti password, **cabut semua token lama secara manual**. Denylist
+token (`app/core/token_revocation.py`) hanya berisi token yang di-*logout* lewat
+`POST /admin/auth/logout`; mengganti password tidak otomatis mencabut token yang
+sudah terbit. Selama masa berlaku token (`ADMIN_TOKEN_EXPIRE_MINUTES`, default 60
+menit) token lama tetap sah.
+
+## 11. Migrasi Database (Alembic)
+
+Container yang berjalan menjalankan migrasi otomatis setiap start
+(`scripts/migrate.py`). Skrip ini idempoten, jadi restart berulang aman.
+
+### Kenapa ada baselines + stamping
+
+Sebelumnya `alembic upgrade head` adalah **no-op** (migration awal kosong) dan
+container bergantung pada `Base.metadata.create_all()`. `create_all` bisa membuat
+tabel yang hilang, tetapi **tidak pernah bisa mengubah tabel yang sudah ada** —
+itulah alasan semua perubahan schema harus di kelilingkan di kode aplikasi.
+
+Sekarang:
+
+| Kondisi database saat start | Aksi |
+|---|---|
+| `alembic_version` tidak ada, tabel app tidak ada (instalasi baru) | `alembic upgrade head` |
+| `alembic_version` tidak ada, tabel app **ada** (database lama) | `stamp 0001_baseline` lalu `upgrade head` |
+| `alembic_version` ada | `alembic upgrade head` |
+
+Database lama **tidak** memutar ulang baseline-nya, karena DDL-nya sudah ada dan
+`CREATE TABLE` akan gagal dengan *"relation already exists"*. Baseline hanya
+dicatat sebagai sudah diterapkan; revisi setelahnya (mis. index
+`validation_logs`) tetap dieksekusi sungguhan.
+
+### Melihat rencana tanpa mengubah apa pun
+
+Selalu periksa dulu, terutama sebelum upgrade produksi:
+
+```bash
+docker compose exec api python scripts/migrate.py --dry-run
+```
+
+Contoh keluaran:
+
+```
+--- migration plan ---
+  alembic_version table : absent
+  application tables    : present
+  recorded revision     : (none)
+  action                : stamp_then_upgrade
+```
+
+### Backup WAJIB sebelum upgrade
+
+Mekanisme stamping di atas tidak menghapus data, dan migrasi yang hanya
+menambah index tidak merusak tabel. Tetap ambil backup. Ambil backup dulu:
+
+```bash
+mkdir -p backup
+docker compose exec -T db pg_dump -U "$DB_USER" -d "$DB_NAME" \
+  | gzip > backup/license_db_$(date +%Y%m%d_%H%M%S).sql.gz
+```
+
+Lihat [§7 Restore Database](#7-restore-database) untuk cara memulihkannya.
+
+### Menambah revisi baru
+
+```bash
+cd apps/license-api
+uv run alembic revision --autogenerate -m "deskripsi perubahan"
+
+# WAJIB periksa hasil generate: autogen tidak melihat rename kolom,
+# dan tidak selalu menghasilkan DDL yang benar untuk Postgres.
+$EDITOR alembic/versions/<file>.py
+
+# Uji pada database kosong
+TEST_DATABASE_URL='postgresql+asyncpg://user:pass@127.0.0.1:5432/db_test' \
+  uv run pytest tests/test_migrations.py -v
+```
+
+Jangan pernah mengubah file migration yang sudah pernah di-*apply* di produksi —
+tambahkan revisi baru.
+
+## 12. Menerbitkan Release per Platform
+
+Setiap **versi EA per platform** butuh satu baris di tab **Releases** pada dashboard:
+
+| Baris Release | Untuk |
+|---|---|
+| `3.20` | EA MetaTrader 4 |
+| `3.20-mt5` | EA MetaTrader 5 |
+
+Tanpa baris `3.20-mt5`, EA MT5 **tetap jalan** (minimum default `1.0.0`) tetapi
+pemakaiannya tidak dipisahkan dari MT4 pada statistik "lisensi aktif per versi".
+
+### Format versi — baca yang ini dulu
+
+Field `Version` dan `Minimum Supported Version` **tidak boleh** diawali huruf
+`v`. Nilai yang disimpan dibandingkan langsung dengan versi yang dilaporkan EA,
+sehingga `v3.20` membuat **seluruh EA di semua platform** ditolak dengan pesan
+yang menyesatkan ("your EA is outdated") padahal build-nya benar.
+
+Diterima: `3.20`, `3.20.1`, `3.20-mt5`, `3.20.1-mt5`
+Ditolak (422): `v3.20`, `3`, `3.20.`, `abc`
+
+### Dua hal yang perlu diketahui
+
+1. **Satu lisensi berlaku untuk MT4 dan MT5.** Validasi memakai nomor akun +
+   server broker, bukan terminal, jadi klien tidak memerlukan lisensi terpisah.
+
+2. **`Minimum Supported Version` bersifat global**, bukan per-platform.
+   `get_min_version()` mengambil baris release terbaru, sehingga minimum dari
+   `3.20-mt5` juga berlaku untuk EA MT4. Minimum berbeda per platform
+   membutuhkan kolom baru (mis. `min_supported_mt5`) yang belum ada di skema.
+
+### Kalau ada baris versi rusak
+
+`min_version` yang tidak bisa diurai **diabaikan** (fail-open) dan dicatat sebagai
+peringatan di log API — data rusak tidak boleh menghentikan semua klien. Nilai
+yang salah tetap **terlihat** di dashboard agar bisa dikoreksi, dan API tetap
+mengembalikannya (bukan 500) supaya masalahnya bisa ditemukan:
+
+```
+grep "unparseable Release.min_supported" <log api>
+```
+
+## 13. Mengaktifkan TLS / HTTPS
+
+Stack bawaan berjalan HTTP di port 80 — cukup untuk lokal, **tidak boleh dipakai
+di produksi** karena kredensial admin akan lewat tanpa terenkripsi.
+
+```bash
+# 1. Siapkan sertifikat. Contoh dengan Let's Encrypt:
+certbot certonly --standalone -d license.yourdomain.com
+mkdir -p docker/nginx/certs
+cp /etc/letsencrypt/live/license.yourdomain.com/fullchain.pem docker/nginx/certs/
+cp /etc/letsencrypt/live/license.yourdomain.com/privkey.pem   docker/nginx/certs/
+
+# 2. Ganti `server_name` di docker/nginx/nginx.https.conf (2 kemunculan)
+#    dari license.yourdomain.com ke domain Anda.
+
+# 3. Validasi konfigurasi sebelum restart:
+docker run --rm -v "$PWD/docker/nginx/nginx.https.conf:/etc/nginx/nginx.conf:ro" \
+  -v "$PWD/docker/nginx/certs:/etc/nginx/certs:ro" \
+  nginx:alpine nginx -t
+
+# 4. Aktifkan di docker-compose.yml: hapus tanda # pada baris
+#    - "${HTTPS_PORT:-443}:443"
+#    - ./docker/nginx/nginx.https.conf:/etc/nginx/nginx.conf:ro
+#    - ./docker/nginx/certs:/etc/nginx/certs:ro
+#    lalu `docker compose up -d gateway`
+
+# 5. Verifikasi
+curl -I https://license.yourdomain.com/health
+curl -sI https://license.yourdomain.com/health | grep -i strict-transport-security
+```
+
+Setelah HSTS aktif, browser akan memaksa HTTPS selama `max-age`. Pastikan
+sertifikat bisa diperbarui otomatis (`certbot renew --quiet` via cron) sebelum
+menjalankan `preload`, karena preload sulit dibatalkan.
+
+> Peringatan: `admin-ui` memakai HTTP dari dalam jaringan Docker. Jangan
+> mengekspos container `api` atau `admin-ui` ke host — hanya `gateway` yang
+> boleh punya `ports:`.
+
+---
+
+## 14. Action Items ("Perlu Tindakan")
+
+Panel di Dashboard menampilkan masalah yang **perlu ditangani operator**: lisensi
+habis masa, kedaluwarsa, EA versi usang, akun tak terdaftar, dan multi-IP.
+
+### Kenapa item ini persisten, bukan dihitung ulang
+
+Dulu panel ini dihitung ulang dari *rolling window* setiap kali halaman
+dimuat. Dua akibat yang menyebalkan:
+
+1. Tiga dari empat kategori **hilang sendiri setelah 24 jam**, kapanpun
+   operator menutup dashboard.
+2. "Lisensi habis masa" **lenyap begitu lisensi diperpanjang** — tidak ada
+   jejak bahwa item itu pernah muncul, atau siapa yang menanganinya.
+
+Sekarang setiap kondisi yang terdeteksi disimpan di tabel `action_items` dengan
+siklus hidup eksplisit:
+
+```
+open ──Sudah Dicek──▶ acknowledged ──Tandai Selesai──▶ resolved
+  ▲                        │                                │
+  └────────────────────────┴──────── muncul lagi ───────────┘
+                           (otomatis, bukan baris baru)
+```
+
+| Status | Arti | Tampil di |
+|---|---|---|
+| `open` | Belum dilihat operator | "Perlu Tindakan" |
+| `acknowledged` | Sudah dicek, masih berulang | "Sedang Ditangani" |
+| `resolved` | Sudah beres | "Selesai Terbaru" (7 hari) |
+
+Aturan yang perlu diketahui:
+
+- **Deteksi ulang tidak membuat duplikat.** Baris yang sama dinaikkan
+  `occurrence_count` dan `last_seen_at`. Angka `×3` di panel berarti kondisi
+  itu terdeteksi tiga kali, bukan ada tiga masalah.
+- **Kondisi yang hilang di-*resolve* otomatis, tidak dihapus.**Riwayat tetap
+  ada untuk audit.
+- **Kondisi yang berulang membuka kembali baris yang sama**, bukan membuat
+  baris baru — supaya riwayatnya tidak terpecah.
+- **`acknowledged` tidak diturunkan ke `open`** oleh deteksi ulang. Kalau
+  operator sudah bilang "sudah dicek", jangan dikembalikan ke antrean tanpa
+  sepengetahuan mereka.
+- Item `resolved` disembunyikan dari daftar setelah **7 hari**, tapi barisnya
+  tetap tersimpan.
+
+### Kondisi kelima: lisensi kedaluwarsa
+
+Ditambahkan bersama tabel ini. Sebelumnya hanya menampilkan lisensi yang
+*akan* habis dalam 7 hari; lisensi yang *sudah* lewat tidak terlihat sama
+sekali, padahal kliennya sudah berhenti bisa trading. Sekarang lisensi yang
+kedaluwarsa ≤7 hari ikut dilaporkan dengan severity `critical`, dengan
+`days_expired` di payload.
+
+### API
+
+```bash
+# Daftar per status (open | acknowledged | resolved | all)
+curl -s "$API/admin/action-items?status=open" -H "Authorization: Bearer $TOKEN"
+
+# Paksa deteksi ulang tanpa membuka dashboard
+curl -sX POST "$API/admin/action-items/sync" -H "Authorization: Bearer $TOKEN"
+
+# Transisi status (tiga aksi ini menulis audit log)
+curl -sX POST "$API/admin/action-items/42/acknowledge" -H "Authorization: Bearer $TOKEN"
+curl -sX POST "$API/admin/action-items/42/resolve"     -H "Authorization: Bearer $TOKEN"
+curl -sX POST "$API/admin/action-items/42/reopen"      -H "Authorization: Bearer $TOKEN"
+```
+
+**Auto-resolve tidak menulis ke `audit_logs`.** Yang terjadi otomatis (karena
+kondisinya hilang) dicatat pada baris `action_items` itu sendiri lewat
+`status` + `resolved_at`, ditambah satu baris di log aplikasi
+(`license-api.action-items`). `audit_logs` dipakai khusus untuk tindakan yang
+memang dilakukan seseorang, supaya isinya tidak dibanjiri setiap siklus sync.
+
+Deteksi juga berjalan otomatis setiap kali `GET /admin/dashboard/action-needed`
+dipanggil, jadi dashboard tidak perlu memanggil endpoint sync terpisah.
+
+### Tidak ada scheduler otomatis
+
+Tidak ada scheduler: item hanya diperbarui saat ada yang membuka dashboard.
+Untuk platform produksi dengan banyak klien, jalankan sync berkala lewat cron
+agar `last_seen_at` tetap akurat:
+
+```bash
+# setiap 15 menit, tanpa cache
+*/15 * * * * curl -sX POST "$API/admin/action-items/sync" -H "Authorization: Bearer $TOKEN" >/dev/null
+```
+
+### Membersihkan riwayat lama
+
+Baris `resolved` tidak pernah dihapus otomatis — itu memang tujuannya. Kalau
+tabel membengkak, bersihkan yang sudah lewat 7 hari:
+
+```sql
+DELETE FROM action_items
+ WHERE status = 'resolved'
+   AND resolved_at < NOW() - INTERVAL '30 days';
+```
+
+> **Selalu backup dulu** sebelum `DELETE` manual. Lihat
+> [§6 Backup Database](#6-backup-database).

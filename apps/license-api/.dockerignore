@@ -1,0 +1,25 @@
+# Without this, the whole .venv (hundreds of MB) plus local caches and any
+# stray .env get uploaded as build context on every build.
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Never bake secrets into an image layer
+.env
+.env.*
+!.env.example
+
+# Tests and VCS metadata are not needed at runtime
+tests/
+.git/
+.gitignore
+.pytest_cache/
+Dockerfile
+docker-compose*.yml
+README.md

@@ -24,9 +24,8 @@ flowchart TD
         EAVariants --> Modules
     end
 
-    subgraph BrokerInfrastructure["Infrastruktur Broker (Valbury / IC Markets / dll)"]
-        BrokerServer["Server Trading MT4\n(Order Execution, SL/TP)"]
-        IBPortal["Portal Kemitraan IB\n(Verifikasi Afiliasi Akun Klien)"]
+    subgraph BrokerInfrastructure["Infrastruktur Broker (pilihan klien, apa pun)"]
+        BrokerServer["Server Trading MT4/MT5\n(Order Execution, SL/TP)"]
     end
 
     subgraph HostServer["Cloud Server / VPS (Docker Orchestration)"]
@@ -47,7 +46,6 @@ flowchart TD
     subgraph AdminUser["Administrator / Pengelola"]
         AdminBrowser["Web Browser (Admin)"]
         AdminBrowser -->|"HTTPS"| Gateway
-        AdminBrowser -.->|"Verifikasi Manual"| IBPortal
     end
 
     Modules -->|"HTTPS WebRequest (Signed Payload)"| Gateway
@@ -58,7 +56,7 @@ flowchart TD
     classDef broker fill:#334155,stroke:#f59e0b,stroke-width:2px,color:#fff;
     class ClientTier,EAVariants,Modules client;
     class HostServer,Gateway,API,Dashboard,Database server;
-    class BrokerInfrastructure,BrokerServer,IBPortal broker;
+    class BrokerInfrastructure,BrokerServer broker;
 ```
 
 ---
@@ -121,7 +119,6 @@ erDiagram
         string account_number "Nomor Akun Trading MT4"
         string broker_server "Nama Server Broker"
         string account_type "Jenis Akun (real / demo)"
-        boolean ib_verified "Status Verifikasi Kemitraan IB"
         int client_id FK "Relasi ke clients.id"
         datetime created_at "Waktu Didaftarkan"
     }
@@ -183,24 +180,25 @@ erDiagram
 
 ### 4.1. Alur Onboarding Klien & Penerbitan Lisensi
 
-Proses pendaftaran klien baru melalui skema Introducing Broker (IB):
+Proses pendaftaran klien baru. Klien bebas memakai broker apa pun; satu-satunya
+data yang divalidasi adalah nomor akun dan nama server broker seperti dilaporkan
+terminalnya:
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor Klien as Klien / Trader
-    participant Broker as Portal Broker / IB
+    participant Broker as Terminal MT4/MT5 Klien
     actor Admin as Admin Platform
     participant UI as Admin Dashboard (React)
     participant API as License API (FastAPI)
     participant DB as PostgreSQL
 
-    Klien->>Broker: Buka akun trading melalui link referral IB
-    Klien->>Admin: Kirim nomor akun MT4 & nama server
-    Admin->>Broker: Login portal IB & verifikasi akun berada di bawah jaringan
-    Broker-->>Admin: Akun terkonfirmasi valid
+    Klien->>Broker: Buka akun trading di broker pilihan sendiri (link IB tidak wajib)
+    Klien->>Broker: Catat nomor akun & nama server dari tab Navigator
+    Klien->>Admin: Kirim nomor akun & nama server broker
 
-    Admin->>UI: Input data Klien & Akun (Set IB Verified = True)
+    Admin->>UI: Input data Klien & Akun
     UI->>API: POST /admin/clients & POST /admin/accounts
     API->>DB: Simpan data klien & akun
 

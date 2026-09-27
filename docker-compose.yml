@@ -6,12 +6,16 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${DB_USER:-postgres}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgrespassword}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env - refusing to start with a default database password}
       POSTGRES_DB: ${DB_NAME:-license_db}
     volumes:
       - pgdata:/var/lib/postgresql/data
-    ports:
-      - "${DB_PORT:-5433}:5432"
+    # No `ports:` on purpose. The database is only reachable on the internal
+    # compose network; publishing it exposed PostgreSQL to the whole host.
+    expose:
+      - "5432"
+    security_opt:
+      - no-new-privileges:true
 
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-license_db}"]
@@ -30,15 +34,32 @@ services:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql+asyncpg://${DB_USER:-postgres}:${DB_PASSWORD:-postgrespassword}@db:5432/${DB_NAME:-license_db}
-      ADMIN_SECRET_KEY: ${ADMIN_SECRET_KEY:-supersecretkey-change-in-production}
+      DATABASE_URL: postgresql+asyncpg://${DB_USER:-postgres}:${DB_PASSWORD}@db:5432/${DB_NAME:-license_db}
+      # `:?` makes `docker compose up` fail immediately when the secret is unset
+      # or empty, instead of silently booting with a forgeable signing key.
+      ADMIN_SECRET_KEY: ${ADMIN_SECRET_KEY:?set ADMIN_SECRET_KEY in .env - generate one with `openssl rand -hex 32`}
       ADMIN_TOKEN_EXPIRE_MINUTES: ${ADMIN_TOKEN_EXPIRE_MINUTES:-60}
       TIMESTAMP_TOLERANCE_SECONDS: ${TIMESTAMP_TOLERANCE_SECONDS:-300}
       NONCE_EXPIRY_SECONDS: ${NONCE_EXPIRY_SECONDS:-600}
       DEFAULT_GRACE_HOURS: ${DEFAULT_GRACE_HOURS:-24}
       GLOBAL_KILL_SWITCH: ${GLOBAL_KILL_SWITCH:-False}
+      # Production posture: no self-service admin signup, no API surface docs.
+      ALLOW_ADMIN_REGISTER: "false"
+      ENABLE_API_DOCS: ${ENABLE_API_DOCS:-false}
+      LOGIN_MAX_ATTEMPTS: ${LOGIN_MAX_ATTEMPTS:-5}
+      LOGIN_LOCKOUT_SECONDS: ${LOGIN_LOCKOUT_SECONDS:-60}
+      LOGIN_MAX_LOCKOUT_SECONDS: ${LOGIN_MAX_LOCKOUT_SECONDS:-900}
+      LOGIN_MAX_ATTEMPTS_PER_IP: ${LOGIN_MAX_ATTEMPTS_PER_IP:-20}
     expose:
       - "8000"
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
   # 3. React Admin Dashboard
   admin-ui:
@@ -51,6 +72,8 @@ services:
       - api
     expose:
       - "80"
+    security_opt:
+      - no-new-privileges:true
 
   # 4. Gateway Reverse Proxy (Nginx)
   gateway:
@@ -59,11 +82,18 @@ services:
     restart: unless-stopped
     ports:
       - "${HTTP_PORT:-80}:80"
+      # Uncomment together with the TLS block in docker/nginx/nginx.https.conf
+      # and a certificate mounted at /etc/nginx/certs.
+      # - "${HTTPS_PORT:-443}:443"
     volumes:
       - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      # - ./docker/nginx/nginx.https.conf:/etc/nginx/nginx.conf:ro
+      # - ./docker/nginx/certs:/etc/nginx/certs:ro
     depends_on:
       - api
       - admin-ui
+    security_opt:
+      - no-new-privileges:true
 
 volumes:
   pgdata:

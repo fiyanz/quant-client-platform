@@ -27,14 +27,29 @@ Dokumentasi interaktif OpenAPI (Swagger UI) tersedia langsung di browser:
   message = "{account}|{timestamp}|{nonce}|{server}|{company}|{ea_version}"
   signature = HMAC-SHA256(license_key, message)
   ```
-- Signature dikirim pada body request (`signature`) atau header `X-Signature`.
+- Signature dikirim pada **header `X-Signature`** (transport utama sesuai `docs/protocol.md`).
+- Body request juga menerima field `signature` sebagai **fallback** untuk klien yang tidak dapat mengatur custom header. Jika keduanya tidak ada → `401`.
 
 ### 2.2. Admin Authentication (Bearer JWT)
-- Semua route di bawah `/admin/` (kecuali `/admin/auth/login` dan `/admin/auth/register`) wajib menyertakan header otorisasi HTTP:
+- Semua route di bawah `/admin/` (kecuali `/admin/auth/login`) wajib menyertakan header otorisasi HTTP:
   ```http
   Authorization: Bearer <access_token>
   ```
 - Token berformat JSON Web Token (JWT) dengan algoritma `HS256`, masa kedaluwarsa default 60 menit.
+- Token memuat claim `sub`, `iat`, `nbf`, `exp`, `jti`, `iss`, dan `aud`. `jti` memungkinkan pencabutan token, sedangkan `iss`/`aud` mencegah token yang ditandatangani untuk layanan lain dipakai di sini.
+- Verifikasi mem-*require* claim `exp`, `sub`, `jti`, dan `iat`, serta mem-*pin* algoritma ke `HS256` sehingga header `alg` tidak dapat dipakai untuk menurunkan kekuatan tanda tangan.
+
+#### Endpoint autentikasi
+
+| Endpoint | Auth | Keterangan |
+|---|---|---|
+| `POST /admin/auth/login` | Tidak | Diteruskan secara progresif setelah beberapa kali gagal, baik per pasangan `(IP, username)` maupun per IP. |
+| `POST /admin/auth/logout` | Ya | Menambahkan `jti` token ke denylist sampai `exp` tercapai. Menghapus token di `localStorage` saja **bukan** berarti sign-out. |
+| `POST /admin/auth/register` | Tidak | **Nonaktif secara default** (`ALLOW_ADMIN_REGISTER=false`, mengembalikan `404`). Gunakan `scripts/seed_admin.py` untuk membuat admin pertama. |
+
+- Kegagalan login tidak membedakan "user tidak ada" dan "password salah" (respons identik, dan waktu proses bcrypt disamakan) sehingga endpoint ini tidak dapat dipakai untuk enumerasi akun.
+- Balasan `429` menyertakan header `Retry-After` berisi detik hingga akun/IP terkunci.
+- Denylist token dan penghitung throttling bersifat *process-local*: restarting API atau menjalankan lebih dari satu worker akan menghilangkan keduanya. Lihat catatan pada bagian anti-replay di §3.1.
 
 ---
 
@@ -51,7 +66,9 @@ Memvalidasi keaktifan lisensi untuk terminal MetaTrader 4 sebelum membuka perdag
 | Header | Tipe | Wajib | Keterangan |
 |---|---|---|---|
 | `Content-Type` | string | Ya | `application/json` |
-| `X-Signature` | string | Opsional | Nilai heksadesimal HMAC-SHA256 |
+| `X-Signature` | string | Ya* | Nilai heksadesimal HMAC-SHA256 dari canonical request message |
+
+\* Wajib kecuali field `signature` diisi di body sebagai gantinya.
 
 #### Request Body
 ```json
@@ -61,20 +78,20 @@ Memvalidasi keaktifan lisensi untuk terminal MetaTrader 4 sebelum membuka perdag
   "nonce": "a1b2c3d4e5f67890",
   "server": "ValburyAsia-Live",
   "company": "Valbury Asia Futures",
-  "ea_version": "3.50",
+  "ea_version": "3.10",
   "signature": "8f9a2c3b4d5e6f...hex..."
 }
 ```
 
 | Parameter | Tipe | Wajib | Keterangan |
 |---|---|---|---|
-| `account` | string | Ya | Nomor akun trading MT4 (`ACCOUNT_LOGIN`) |
+| `account` | string \| integer | Ya | Nomor akun trading MT4 (`ACCOUNT_LOGIN`). JSON number diterima dan dinormalisasi menjadi string. |
 | `timestamp` | integer | Ya | Unix timestamp detik saat request dibuat |
-| `nonce` | string | Ya | String acak unik minimal 12 karakter hex |
+| `nonce` | string | Ya | String acak unik, minimal 12 karakter hex. Hanya boleh dipakai **satu kali** dalam jendela 600 detik; pemakaian ulang ditolak `401`. |
 | `server` | string | Ya | Nama server broker (`ACCOUNT_SERVER`) |
 | `company` | string | Ya | Nama perusahaan broker (`AccountCompany()`) |
-| `ea_version` | string | Ya | Versi EA yang sedang terpasang |
-| `signature` | string | Ya | Hasil HMAC-SHA256 dari pesan kanonikal request |
+| `ea_version` | string | Ya | Versi EA yang terpasang. **Wajib mencocokkan `#property version`** pada build yang dipakai, karena nilai ini menentukan penerapan `min_version` serta statistik per rilis. |
+| `signature` | string | Tidak* | Hasil HMAC-SHA256 dari pesan kanonikal request. Fallback bila header `X-Signature` tidak dikirim. |
 
 #### Response: 200 OK
 ```json
@@ -104,11 +121,18 @@ Memvalidasi keaktifan lisensi untuk terminal MetaTrader 4 sebelum membuka perdag
 #### Status Codes & Error Responses
 - `401 Unauthorized`:
   - `{"detail": "Invalid timestamp"}`: Waktu request berselisih > 300 detik dari server clock.
-  - `{"detail": "Invalid signature"}`: Signature HMAC tidak cocok dengan license key akun.
+  - `{"detail": "Invalid nonce"}`: Nonce lebih pendek dari 12 karakter, atau nonce yang sama pernah dipakai dalam 600 detik terakhir (replay).
+  - `{"detail": "Invalid signature"}`: Signature HMAC tidak cocok dengan license key akun, atau tidak ada signature sama sekali (header maupun body).
 - `403 Forbidden`:
   - `{"detail": "License not found"}`: Nomor akun atau server tidak terdaftar di database.
 - `429 Too Many Requests`:
   - `Rate limit exceeded`: Terlalu banyak request dalam 1 menit.
+
+> **Catatan implementasi (anti-replay).** Store nonce saat ini bersifat *process-local*
+> (`app/services/nonce_store.py`) dan sudah aktif secara default melalui
+> `NONCE_EXPIRY_SECONDS=600`. Karena itu proteksi replay hanya sekuat satu worker API.
+> Sebelum menjalankan Uvicorn multi-worker atau lebih dari satu replika, ganti store ini
+> dengan Redis atau tabel khusus agar jendela replay tetap global.
 
 ---
 
@@ -263,7 +287,6 @@ Mendapatkan daftar akun trading MT4.
       "account_number": "12345678",
       "broker_server": "ValburyAsia-Live",
       "account_type": "real",
-      "ib_verified": true,
       "client_id": 1,
       "created_at": "2026-09-20T10:30:00Z"
     }
@@ -271,24 +294,23 @@ Mendapatkan daftar akun trading MT4.
   ```
 
 #### `POST /admin/accounts`
-Mendaftarkan akun trading MT4 baru untuk klien tertentu.
+Mendaftarkan akun trading baru (MT4 atau MT5) untuk klien tertentu. Broker bebas;
+tidak ada kewajiban akun berasal dari link IB.
 - **Request Body**:
   ```json
   {
     "account_number": "12345678",
     "broker_server": "ValburyAsia-Live",
     "account_type": "real",
-    "ib_verified": true,
     "client_id": 1
   }
   ```
 
 #### `PUT /admin/accounts/{id}`
-Memperbarui status IB Verified atau tipe akun (real/demo).
+Memperbarui tipe akun (real/demo).
 - **Request Body**:
   ```json
   {
-    "ib_verified": true,
     "account_type": "real"
   }
   ```

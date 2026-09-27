@@ -81,7 +81,7 @@ signature = HMAC-SHA256("sk_test_abc123...", message)
 ```json
 {
   "status": "valid",
-  "expires_at": "2027-01-01T00:00:00Z",
+  "expires_at": 1798761600,
   "grace_hours": 24,
   "min_version": "3.40",
   "kill_switch": false,
@@ -94,7 +94,7 @@ signature = HMAC-SHA256("sk_test_abc123...", message)
 | Field | Tipe | Deskripsi |
 |-------|------|-----------|
 | `status` | string | Status lisensi (lihat tabel di bawah) |
-| `expires_at` | string (ISO 8601) | Waktu lisensi expired |
+| `expires_at` | integer | Unix timestamp (detik) saat lisensi expired |
 | `grace_hours` | integer | Jam toleransi jika API unreachable |
 | `min_version` | string | Versi minimum EA yang didukung |
 | `kill_switch` | boolean | Jika `true`, EA harus berhenti sepenuhnya |
@@ -152,6 +152,6 @@ EA **harus** memverifikasi response signature sebelum mempercayai data. Jika sig
 
 1. **Transport**: HTTPS wajib. URL harus di-whitelist di MT4 Options → Expert Advisors → Allow WebRequest.
 2. **Key storage**: License key ada di EA sebagai input parameter. Tidak di-hardcode di source.
-3. **Nonce cache**: Server menyimpan nonce 10 menit terakhir di memory/Redis untuk deteksi replay.
+3. **Nonce cache**: Server menyimpan nonce 10 menit terakhir untuk deteksi replay. Implementasi saat ini memakai store in-process (`app/services/nonce_store.py`) yang dikunci dengan TTL — **hanya sekuat satu worker API**. Sebelum menjalankan multi-worker atau multi-replika, ganti dengan Redis atau tabel khusus agar jendela replay tetap global.
 4. **Rate limit**: Max 30 request/menit per IP, max 10/menit per account.
 5. **Clock skew**: Toleransi 300 detik karena clock MT4 bisa tidak sinkron.
