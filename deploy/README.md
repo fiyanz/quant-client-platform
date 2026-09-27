@@ -48,7 +48,7 @@ flowchart LR
 docker network create cloudflare_net
 
 # Login Docker Hub bila image-nya private.
-docker login -u <DOCKER_USERNAME> -p
+docker login -u <DOCKERHUB_USERNAME> -p
 ```
 
 ## Deploy pertama
