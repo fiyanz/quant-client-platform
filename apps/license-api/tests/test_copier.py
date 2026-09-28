@@ -286,3 +286,31 @@ async def test_unknown_master_is_not_found(client: AsyncClient, master_account):
         headers=_publish_headers(),
     )
     assert resp.status_code == 404
+
+
+# --- symbol normalisation --------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        # The whole point: a case-folded suffix becomes a symbol that does not
+        # exist, so the slave cannot open the position the signal describes.
+        ("XAUUSDm", "XAUUSDm"),
+        ("GOLDm", "GOLDm"),
+        ("US30m", "US30m"),
+        ("XAUUSD", "XAUUSD"),
+        ("XAUUSD.m", "XAUUSD.m"),
+        ("XAUUSD.z", "XAUUSD.z"),
+        ("EURUSD.pro", "EURUSD.pro"),
+        ("  XAUUSD  ", "XAUUSD"),
+        # Already lowercase: MT5 treats the suffix as case-sensitive, so folding
+        # it would invent a different symbol rather than normalise one.
+        ("xauusdm", "xauusdm"),
+    ],
+)
+def test_symbol_normalisation_preserves_broker_suffix(raw, expected):
+    from app.copier.schemas import SignalPublish
+
+    got = SignalPublish(signal_key="abcdefgh12345678", action="open", symbol=raw, sent_at=1).symbol
+    assert got == expected

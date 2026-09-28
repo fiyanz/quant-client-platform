@@ -29,9 +29,30 @@ class SignalPublish(BaseModel):
     @field_validator("symbol")
     @classmethod
     def _normalise_symbol(cls, value: str) -> str:
-        # Brokers pad symbol names in different ways; comparing them raw made a
-        # signal addressed to "XAUUSD.m" invisible to a slave watching "XAUUSDm".
-        return value.strip().upper()
+        """Trim and upper-case the root, but keep a broker suffix as written.
+
+        Upper-casing the whole string turns XAUUSDm into XAUUSDM, which MT5 treats
+        as a different symbol that does not exist, so the slave would fail to open
+        the position the signal describes. Exness and most MT5 brokers treat the
+        base as case-insensitive and the suffix as meaningful, so only the part
+        before the first suffix marker is normalised.
+        """
+        trimmed = value.strip()
+        if not trimmed:
+            return trimmed
+        # Split on the first explicit separator (".", "_", "-") and keep the rest
+        # verbatim.
+        for marker in (".", "_", "-"):
+            idx = trimmed.find(marker)
+            if idx > 0:
+                return trimmed[:idx].upper() + trimmed[idx:]
+        # No separator: the suffix is a trailing run of letters on an otherwise
+        # uppercase base, which is how Exness writes XAUUSDm and GOLDm. Upper-case
+        # the alphabetic root, preserve the short lowercase tail.
+        i = len(trimmed)
+        while i > 0 and not trimmed[i - 1].isdigit():
+            i -= 1
+        return trimmed[:i].upper() + trimmed[i:]
 
 
 class SignalOut(BaseModel):
