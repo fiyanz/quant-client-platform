@@ -42,7 +42,7 @@ VALIDATION_LOG_INDEXES = {
     "ix_validation_logs_account_timestamp",
     "ix_validation_logs_result_timestamp",
 }
-HEAD_REVISION = "0006_license_activations"
+HEAD_REVISION = "0007_copy_signals"
 
 
 def _admin_url(url: str) -> str:

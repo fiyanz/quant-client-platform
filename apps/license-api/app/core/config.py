@@ -37,6 +37,15 @@ class Settings(BaseSettings):
     # Comma-separated list of allowed browser origins.
     CORS_ORIGINS: str = "http://localhost:5173"
 
+    # --- Copier -----------------------------------------------------------
+    # Shared secret a master presents when publishing trade signals. Empty means
+    # the publish endpoint refuses everything, so a deployment that forgets to set
+    # it fails closed instead of accepting forged entries from the internet.
+    COPIER_MASTER_KEY: str = ""
+    # Signals older than this are pruned. Short on purpose: a slave returning
+    # after a long outage must not replay stale entries into the market.
+    COPIER_RETENTION_MINUTES: int = 30
+
     # --- Login throttling ------------------------------------------------
     LOGIN_MAX_ATTEMPTS: int = 5
     LOGIN_LOCKOUT_SECONDS: int = 60

@@ -2,9 +2,12 @@ import enum
 from datetime import datetime
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     DateTime,
+    Double,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -229,3 +232,45 @@ class ActionItem(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
     __table_args__ = (UniqueConstraint("item_type", "item_key", name="uq_action_items_type_key"),)
+
+
+class CopySignalAction(str, enum.Enum):
+    OPEN = "open"
+    CLOSE = "close"
+    MODIFY = "modify"
+
+
+class CopySignal(Base):
+    """One trade instruction published by a master, polled by the slaves.
+
+    Replaces the ntfy.sh topic the copier used to broadcast over. That topic was
+    public: anyone could read the signal stream and forge an entry, and a client's
+    positions depended on a third party staying up.
+
+    ``signal_key`` is unique so a retried publish cannot fork into two rows. A
+    slave that has already applied a key skips it, which is what makes the poll
+    loop safe to repeat after a reconnect.
+    """
+
+    __tablename__ = "copy_signals"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    signal_key: Mapped[str] = mapped_column(String(64))
+    account_id: Mapped[int] = mapped_column(Integer, index=True)
+    action: Mapped[str] = mapped_column(String(16))
+    symbol: Mapped[str] = mapped_column(String(32))
+    magic: Mapped[int] = mapped_column(BigInteger, default=0)
+    volume: Mapped[float] = mapped_column(Double, default=0.01)
+    # Absolute prices, not distances: the slave may have a different point size
+    # and a different spread, so a relative offset would not survive the crossing.
+    sl: Mapped[float | None] = mapped_column(Double, nullable=True)
+    tp: Mapped[float | None] = mapped_column(Double, nullable=True)
+    comment: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # The master's clock. Staleness has to be judged against when the trade
+    # happened, since that is the only thing comparable to the slave's own limit.
+    sent_at: Mapped[datetime] = mapped_column(DateTime)
+    received_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("signal_key", name="uq_copy_signals_signal_key"),
+        Index("ix_copy_signals_account_sent_at", "account_id", "sent_at"),
+    )
