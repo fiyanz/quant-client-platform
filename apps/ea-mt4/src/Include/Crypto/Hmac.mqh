@@ -9,10 +9,19 @@
 #define MACRO_HMAC_MQH
 
 class CHmac {
+private:
+    // MQL4's CryptEncode also takes a key argument, even for the hash methods
+    // where its value is ignored. The three-argument form this file started with
+    // does not compile. An empty key is what the hash methods expect.
+    static int Hash(const uchar &src[], uchar &dst[]) {
+        uchar noKey[];
+        return CryptEncode(CRYPT_HASH_SHA256, src, noKey, dst);
+    }
+
 public:
     static string SHA256(const uchar &data[]) {
         uchar hash[];
-        CryptEncode(CRYPT_HASH_SHA256, data, hash);
+        Hash(data, hash);
         return BytesToHex(hash);
     }
 
@@ -20,7 +29,7 @@ public:
     // need the raw bytes, not the hex form. It was missing, so those call sites
     // did not compile -- which is why the MT4 build had never been produced.
     static void SHA256(const uchar &src[], uchar &dst[]) {
-        CryptEncode(CRYPT_HASH_SHA256, src, dst);
+        Hash(src, dst);
     }
 
     static string ComputeHMAC(const string key, const string message) {
@@ -31,7 +40,7 @@ public:
         // pad key to 64 bytes
         if(ArraySize(key_bytes) > 64) {
             uchar hash[];
-            CryptEncode(CRYPT_HASH_SHA256, key_bytes, hash);
+            Hash(key_bytes, hash);
             ArrayResize(key_bytes, 64);
             for(int i=0; i<32; i++) key_bytes[i] = hash[i];
             for(int i=32; i<64; i++) key_bytes[i] = 0;
@@ -54,7 +63,7 @@ public:
         ArrayCopy(i_data, msg_bytes, 64, 0, ArraySize(msg_bytes));
 
         uchar i_hash[];
-        CryptEncode(CRYPT_HASH_SHA256, i_data, i_hash);
+        Hash(i_data, i_hash);
 
         uchar o_data[];
         ArrayResize(o_data, 64 + ArraySize(i_hash));
@@ -62,7 +71,7 @@ public:
         ArrayCopy(o_data, i_hash, 64, 0, ArraySize(i_hash));
 
         uchar o_hash[];
-        CryptEncode(CRYPT_HASH_SHA256, o_data, o_hash);
+        Hash(o_data, o_hash);
 
         return BytesToHex(o_hash);
     }
