@@ -32,6 +32,7 @@ input string InpApiUrl      = "https://api.yoursite.com"; // License API base UR
 
 input group "=== Copy Trading (Broadcast) ==="
 input bool   InpBroadcastEnabled = true;   // Publish this account's positions to the slaves
+input bool   InpCopyManualTrades = true;    // Also publish positions you opened by hand (Magic=0)
 input string InpMasterKey       = "";      // Shared secret for the copier endpoint (leave empty to disable)
 input int    InpBroadcastMs     = 2000;    // How often positions are scanned for changes
 
@@ -176,11 +177,11 @@ void ScanAndBroadcast()
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0) continue;
 
-      // Only this EA's own positions. Copying a position the operator opened by
-      // hand is a separate decision, and silently relaying it is worse than not
-      // offering it.
+      // The EA's own positions, and -- when asked -- positions the operator
+      // opened by hand. Magic 0 is what a manual trade carries, so that is the
+      // marker; anything else belongs to a different EA and stays out.
       ulong magic = (ulong)PositionGetInteger(POSITION_MAGIC);
-      if(magic != InpMagic) continue;
+      if(magic != InpMagic && (!InpCopyManualTrades || magic != 0)) continue;
 
       live[liveCount++] = ticket;
 
@@ -324,10 +325,11 @@ int OnInit()
                                             IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)),
                                             AccountInfoString(ACCOUNT_SERVER),
                                             COPIER_TIMEOUT_MS);
-         PrintFormat("[MASTER COPIER] Broadcast aktif ke %s/v1/copier sebagai akun %s@%s",
+         PrintFormat("[MASTER COPIER] Broadcast aktif ke %s/v1/copier sebagai akun %s@%s (Salin Manual: %s)",
                      InpApiUrl,
                      IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)),
-                     AccountInfoString(ACCOUNT_SERVER));
+                     AccountInfoString(ACCOUNT_SERVER),
+                     InpCopyManualTrades ? "AKTIF" : "NONAKTIF");
       }
    }
 
