@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_current_admin, get_db
-from app.models.models import Account, AdminUser, Client
+from app.models.models import Account, AdminUser, Client, License
 from app.schemas.account import AccountCreate, AccountResponse, AccountUpdate
 from app.services.admin_service import create_audit_log
 
@@ -113,13 +113,38 @@ async def delete_account(id: int, db: AsyncSession = Depends(get_db), current_us
     if not acc:
         raise HTTPException(status_code=404, detail="Account not found")
     acc_num = acc.account_number
+
+    # Licences are deleted first, in the application rather than the schema.
+    # licenses.account_id has no ON DELETE CASCADE, so deleting an account that
+    # still had one raised ForeignKeyViolation and the UI only showed a generic
+    # failure with no way to tell what blocked it. Activations cascade from
+    # licenses at the database level, so removing the licence removes them.
+    # Validation logs are kept on purpose: they are the audit trail of what the
+    # account did, and they do not reference accounts.
+    licences = list(
+        (
+            await db.scalars(select(License).where(License.account_id == id))
+        ).all()
+    )
+    for lic in licences:
+        await db.delete(lic)
+
     await db.delete(acc)
     await create_audit_log(
         db,
         admin_id=current_user.id,
         action="DELETE_ACCOUNT",
         target=f"Account:{id}",
-        details=f"Deleted account {acc_num}"
+        details=(
+            f"Deleted account {acc_num} together with "
+            f"{len(licences)} license(s)"
+            if licences
+            else f"Deleted account {acc_num}"
+        )
     )
     await db.commit()
-    return {"status": "success", "message": f"Account {id} deleted"}
+    return {
+        "status": "success",
+        "message": f"Account {id} deleted",
+        "deleted_licenses": len(licences),
+    }

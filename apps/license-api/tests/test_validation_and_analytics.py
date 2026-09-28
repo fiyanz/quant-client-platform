@@ -226,6 +226,10 @@ async def test_action_needed_resolves_multi_ip_names(client: AsyncClient, db_ses
             db_session.add(_log(number, ip, "active", an_hour_ago))
     await db_session.commit()
 
+    # Detection is explicit; the dashboard panel is read-only. It used to
+    # materialise items as a side effect of being read.
+    synced = await client.post("/admin/action-items/sync", headers=admin_headers)
+    assert synced.status_code == 200, synced.text
     resp = await client.get("/admin/dashboard/action-needed", headers=admin_headers)
     assert resp.status_code == 200, resp.text
     anomalies = resp.json()["anomalies"]

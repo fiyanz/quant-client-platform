@@ -1,4 +1,3 @@
-import logging
 import os
 import time
 from datetime import UTC, datetime, timedelta
@@ -22,8 +21,6 @@ from app.models.models import (
     ValidationLog,
 )
 from app.services import license_service
-
-logger = logging.getLogger("license-api.dashboard")
 
 router = APIRouter()
 
@@ -96,13 +93,14 @@ async def get_action_needed(
     lifecycle. This endpoint keeps its old response shape as an adapter so the
     dashboard keeps working, but the authoritative data (status, when handled,
     by whom) comes from the stored rows.
+
+    Read-only: nothing is detected or reconciled here, so opening the dashboard
+    can never change an item's status. Call POST /admin/action-items/sync to run
+    detection.
     """
-    from app.services import action_detector, action_items
+    from app.services import action_items
 
-    sync_result = await action_items.sync(db, await action_detector.detect(db))
-    if any(sync_result.values()):
-        logger.info("action-needed sync: %s", sync_result)
-
+    # Read-only by design; see the docstring.
     items = list(
         (
             await db.scalars(

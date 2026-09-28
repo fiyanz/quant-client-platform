@@ -241,10 +241,18 @@ async def test_resolved_item_reappears_as_a_second_occurrence(db_session):
 
     rows = (await db_session.scalars(select(ActionItem))).all()
     assert len(rows) == 1, "a recurrence should reuse the same row, not duplicate it"
-    assert rows[0].status == ActionItemStatus.OPEN
-    # Counted per *detection*, not per state change: the auto-resolve in between
-    # did not add an occurrence.
+    # Detection is not allowed to re-open a row the operator closed. The panel
+    # re-runs detection on a schedule, so a condition that keeps holding would
+    # otherwise undo "done" seconds after it was clicked, and the panel would
+    # never stay clear.
+    assert rows[0].status == ActionItemStatus.RESOLVED
+    # The recurrence is still recorded: the operator can see the condition kept
+    # occurring after they handled it.
     assert rows[0].occurrence_count == 2
+
+    # Re-opening is still possible, but only as a deliberate action.
+    await action_items.reopen(db_session, rows[0].id)
+    assert (await db_session.get(ActionItem, rows[0].id)).status == ActionItemStatus.OPEN
     assert rows[0].resolved_at is None
 
 
@@ -310,7 +318,12 @@ async def test_action_items_endpoints_and_dashboard_adapter(
     headers, admin_id = admin_headers
     await _make_expiring_license(db_session, days_left=3)
 
-    # The dashboard endpoint materialises items as a side effect.
+    # Detection is explicit. The dashboard panel used to materialise items as a
+    # side effect of being read, which meant simply loading the page could change
+    # an item's status.
+    synced = await client.post("/admin/action-items/sync", headers=headers)
+    assert synced.status_code == 200, synced.text
+
     dash = await client.get("/admin/dashboard/action-needed", headers=headers)
     assert dash.status_code == 200, dash.text
     body = dash.json()
@@ -347,12 +360,14 @@ async def test_panel_keeps_handled_items_visible_after_renewal(
     headers, _ = admin_headers
     lic = await _make_expiring_license(db_session, days_left=2)
 
+    await client.post("/admin/action-items/sync", headers=headers)
     first = await client.get("/admin/dashboard/action-needed", headers=headers)
     assert first.json()["open_count"] == 1
 
     lic.expires_at = utcnow() + timedelta(days=90)
     await db_session.commit()
 
+    await client.post("/admin/action-items/sync", headers=headers)
     second = await client.get("/admin/dashboard/action-needed", headers=headers)
     body = second.json()
     assert body["open_count"] == 0, "resolved item should leave the open queue"
@@ -382,7 +397,7 @@ async def test_transitions_are_persisted_to_the_audit_log(
     """
     headers, admin_id = admin_headers
     await _make_expiring_license(db_session, days_left=3)
-    await client.get("/admin/dashboard/action-needed", headers=headers)
+    await client.post("/admin/action-items/sync", headers=headers)
     item_id = (await client.get("/admin/action-items?status=open", headers=headers)).json()[
         "items"
     ][0]["id"]
@@ -402,3 +417,51 @@ async def test_transitions_are_persisted_to_the_audit_log(
     assert "REOPEN_ACTION_ITEM" in actions
     assert all(t == f"ActionItem:{item_id}" for t in targets)
     assert all(a == admin_id for a in admins)
+
+
+@pytest.mark.asyncio
+async def test_deleting_an_account_takes_its_licenses_with_it(
+    client: AsyncClient, db_session, admin_headers
+):
+    """An account could not be deleted while it still had a licence.
+
+    ``licenses.account_id`` has no ON DELETE CASCADE, so the delete raised
+    ForeignKeyViolation and the UI showed a generic failure naming neither the
+    blocking row nor the reason. The endpoint now removes the licences first and
+    reports how many went with the account.
+    """
+    headers, _ = admin_headers
+    lic = await _make_expiring_license(db_session, days_left=5)
+    account_id = lic.account_id
+
+    deleted = await client.delete(f"/admin/accounts/{account_id}", headers=headers)
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["deleted_licenses"] == 1
+
+    # Read through a fresh session so this is the committed state, not the
+    # session the test has been writing through.
+    verifier = async_sessionmaker(db_session.bind, class_=AsyncSession, expire_on_commit=False)
+    async with verifier() as fresh:
+        assert await fresh.get(Account, account_id) is None
+        gone = await fresh.scalars(select(License).where(License.account_id == account_id))
+        assert gone.all() == []
+
+
+@pytest.mark.asyncio
+async def test_deleting_an_account_without_licenses_reports_zero(
+    client: AsyncClient, db_session, admin_headers
+):
+    headers, _ = admin_headers
+    owner = Client(name="No Licence Co", contact="none@x.com")
+    db_session.add(owner)
+    await db_session.flush()
+    acc = Account(
+        account_number="44000099", broker_server=SERVER, account_type="real", client_id=owner.id
+    )
+    db_session.add(acc)
+    await db_session.commit()
+    acc_id = acc.id
+
+    deleted = await client.delete(f"/admin/accounts/{acc_id}", headers=headers)
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["deleted_licenses"] == 0

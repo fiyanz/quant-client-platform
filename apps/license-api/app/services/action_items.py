@@ -91,13 +91,12 @@ async def sync(session: AsyncSession, detected: list[Detected]) -> dict[str, int
         existing.detail = json.dumps(item.detail, default=str)
         existing.occurrence_count += 1
 
-        if existing.status == ActionItemStatus.RESOLVED:
-            # The problem came back. Re-open it rather than creating a second row,
-            # so the earlier history stays attached to the same issue.
-            existing.status = ActionItemStatus.OPEN
-            existing.resolved_at = None
-            existing.resolved_by = None
-            logger.info("Action item %s/%s recurred; re-opened", existing.item_type, existing.item_key)
+        # A resolved row stays resolved. The operator closed it deliberately, and
+        # reopening on the next detection made the dashboard unusable for any
+        # condition that persists -- an account on two IPs, say, where clicking
+        # "done" was undone seconds later by the next sync. The counters above
+        # still advance, so the history shows the problem kept occurring after it
+        # was handled, which is the fact the operator actually needs.
         refreshed += 1
 
     await session.flush()
