@@ -322,8 +322,13 @@ void ExecuteModify(const string masterSym, const double masterSL, const double m
    if(InpCopySLTP)
    {
       bool isBuy = PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY;
-      double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
-      double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+      // The order's own symbol, not _Symbol. The chart symbol is only a default
+      // for a freshly attached EA; a position can sit on any symbol the master
+      // traded, and comparing a foreign stop against the wrong symbol's price is
+      // how protection ends up pointing the wrong way.
+      string posSym = PositionGetString(POSITION_SYMBOL);
+      double bid = SymbolInfoDouble(posSym, SYMBOL_BID);
+      double ask = SymbolInfoDouble(posSym, SYMBOL_ASK);
 
       if(masterSL > 0)
          sl = (isBuy && masterSL < bid) || (!isBuy && masterSL > ask) ? masterSL : 0.0;
