@@ -29,7 +29,19 @@ RUN chmod +x docker/entrypoint.sh \
     && chown -R appuser:appuser /app
 USER appuser
 
-EXPOSE 8000
+# 8000 serves the admin surface and licence checks; 8001 serves the copier,
+# which accepts trade instructions from the internet. Separate ports so the two
+# have different blast radii: an overload or a bug in the copier must not take
+# the admin dashboard down with it.
+EXPOSE 8000 8001
 
 ENTRYPOINT ["docker/entrypoint.sh"]
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+# Both processes run in this one container. The API is exec'd so it is PID 1:
+# when it dies the container dies rather than lingering on a dead shell, and the
+# restart policy then does its job. The copier is backgrounded, so if only the
+# copier dies the API keeps serving and the copier's failure shows up in the log
+# rather than as a silently degraded stack.
+#
+# shell form is required here; the exec form cannot express "run two things".
+CMD sh -c "uvicorn app.copier.main:app --host 0.0.0.0 --port 8001 & exec uvicorn app.main:app --host 0.0.0.0 --port 8000"

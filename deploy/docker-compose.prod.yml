@@ -68,8 +68,17 @@ services:
       LOGIN_LOCKOUT_SECONDS: ${LOGIN_LOCKOUT_SECONDS:-60}
       LOGIN_MAX_LOCKOUT_SECONDS: ${LOGIN_MAX_LOCKOUT_SECONDS:-900}
       LOGIN_MAX_ATTEMPTS_PER_IP: ${LOGIN_MAX_ATTEMPTS_PER_IP:-20}
+      # Shared secret a master presents when publishing trade signals. `:?` so
+      # compose refuses to start rather than booting with the copier open to
+      # anyone who finds the port; the service itself also refuses everything
+      # when this is empty.
+      COPIER_MASTER_KEY: ${COPIER_MASTER_KEY:?set COPIER_MASTER_KEY in .env.production}
+      COPIER_RETENTION_MINUTES: ${COPIER_RETENTION_MINUTES:-30}
     expose:
+      # 8001 is the copier, a second process in this same container. The
+      # gateway routes /v1/copier/ to it, and /v1/ to the API on 8000.
       - "8000"
+      - "8001"
     networks:
       - ea_internal
     security_opt:
