@@ -113,16 +113,33 @@ hanya registrasi hostname di Cloudflare.
 guard `:?` berhenti dengan pesan password kosong yang terlihat seperti stack
 rusak — bukan seperti flag yang lupa.
 
-Daripada mengetik panjang itu setiap kali, taruh di `~/.bashrc` (isi lengkap di
-`deploy/compose-alias.sh`):
+Jalankan sekali, dari dalam folder `deploy/`:
 
 ```bash
-dcprod() {
-  docker compose -f docker-compose.prod.yml --env-file .env.production "$@"
-}
+cat > ~/.local/bin/dcprod <<'EOF'
+#!/usr/bin/env bash
+exec docker compose \
+  -f docker-compose.prod.yml \
+  --env-file .env.production \
+  "$@"
+EOF
+chmod +x ~/.local/bin/dcprod
 ```
 
-Lalu `source ~/.bashrc` dan pakai `dcprod logs db` di mana saja di folder ini.
+Dipakai sebagai `dcprod up -d` atau `dcprod logs db`.
+
+Dipakai **skrip di `~/.local/bin`, bukan alias di `~/.bashrc`**, karena alias
+ikut hilang bersama sesi: shell baru mulai dari nol, dan `~/.bashrc` tidak
+dibaca sama sekali oleh zsh, yang merupakan default macOS dan banyak VPS. Skrip
+di `PATH` bertahan di keduanya, dan juga jalan dari non-interaktif seperti
+cron. Pastikan `~/.local/bin` ada di `PATH`:
+
+```bash
+grep -q 'local/bin' ~/.zshrc || echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
+```
+
+Kalau `docker compose` menolak, periksa lagi nama file env-nya: `ls -la
+.env.production` harus menunjuk file yang benar, bukan symlink ke `.env`.
 
 ## Deploy pertama
 
