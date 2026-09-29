@@ -106,40 +106,12 @@ docker compose -f docker-compose.prod.yml --env-file .env.production \
 Kalau itu menjawab `{"status":"ok"}`, nginx sudah melayani dan yang tersisa
 hanya registrasi hostname di Cloudflare.
 
-## Alias (sangat disarankan)
-
-`docker compose` hanya membaca `.env` sebagai default, tidak pernah
-`.env.production`. Karena itu setiap perintah butuh `--env-file`, dan tanpa itu
-guard `:?` berhenti dengan pesan password kosong yang terlihat seperti stack
-rusak — bukan seperti flag yang lupa.
-
-Jalankan sekali, dari dalam folder `deploy/`:
-
-```bash
-cat > ~/.local/bin/dcprod <<'EOF'
-#!/usr/bin/env bash
-exec docker compose \
-  -f docker-compose.prod.yml \
-  --env-file .env.production \
-  "$@"
-EOF
-chmod +x ~/.local/bin/dcprod
-```
-
-Dipakai sebagai `dcprod up -d` atau `dcprod logs db`.
-
-Dipakai **skrip di `~/.local/bin`, bukan alias di `~/.bashrc`**, karena alias
-ikut hilang bersama sesi: shell baru mulai dari nol, dan `~/.bashrc` tidak
-dibaca sama sekali oleh zsh, yang merupakan default macOS dan banyak VPS. Skrip
-di `PATH` bertahan di keduanya, dan juga jalan dari non-interaktif seperti
-cron. Pastikan `~/.local/bin` ada di `PATH`:
-
-```bash
-grep -q 'local/bin' ~/.zshrc || echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
-```
-
-Kalau `docker compose` menolak, periksa lagi nama file env-nya: `ls -la
-.env.production` harus menunjuk file yang benar, bukan symlink ke `.env`.
+> **Setiap perintah compose di dokumen ini memuat `--env-file .env.production`
+> secara eksplisit.** Compose hanya membaca `.env` sebagai default dan tidak
+> pernah menebak nama lain, jadi tanpa flag itu guard `:?` berhenti dengan pesan
+> "DB_PASSWORD variable is not set" -- yang terbaca seperti secret yang salah,
+> padahal secret-nya ada. Perintah sengaja tidak dipersingkat lewat alias atau
+> fungsi shell: keduanya hilang bersama sesi, dan `~/.bashrc` tidak dibaca zsh.
 
 ## Deploy pertama
 
@@ -166,7 +138,8 @@ openssl rand -hex 32      # -> COPIER_MASTER_KEY (hanya wajib bila memakai copy 
 docker compose -f docker-compose.prod.yml --env-file .env.production up -d
 
 # 4. Buat admin pertama (sekali saja, tidak ada signup publik)
-docker compose -f docker-compose.prod.yml exec api python scripts/seed_admin.py
+docker compose -f docker-compose.prod.yml --env-file .env.production exec api \
+  python scripts/seed_admin.py
 ```
 
 Migrasi database berjalan otomatis dari `docker/entrypoint.sh`; tidak ada
@@ -291,11 +264,11 @@ terpengaruh release berikutnya.
 
 ```bash
 # Health API lewat gateway (port 80 tidak dipublish, jadi dari dalam VPS)
-docker compose -f docker-compose.prod.yml exec gateway \
+docker compose -f docker-compose.prod.yml --env-file .env.production exec gateway \
   wget -qO- http://127.0.0.1/health
 
 # Log
-docker compose -f docker-compose.prod.yml logs -f api
+docker compose -f docker-compose.prod.yml --env-file .env.production logs -f api
 ```
 
 ## Menghubungkan EA
